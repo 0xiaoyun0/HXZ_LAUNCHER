@@ -6,11 +6,14 @@ import yauzl from 'yauzl';
 import {hash,inside,json,noLinks,parallel,writeJSON} from './io.mjs';
 import {instanceTarget} from './mod-plan.mjs';
 import {loaderVersion} from './room-instance.mjs';
-import {resourceManifest} from './resource-inventory.mjs';
+import {fabricManifest,neoForgeManifest} from './mod-compat-manifest.mjs';
+import {declaredModRisks,dependencyOverrides} from './mod-compatibility.mjs';
+import {hasPinnedModSource} from './mod-source-evidence.mjs';
 import {modRiskRules} from './mod-risk-rules.mjs';
 
 const toml = 'META-INF/neoforge.mods.toml', jarjar = 'META-INF/jarjar/metadata.json';
-const inventoryVersion = 1;
+const inventoryVersion = 2;
+const nestedLimit=32*1024*1024;
 const digest = text => createHash('sha256').update(text).digest('hex');
 const cachePath = (data,dir,kind) => data && path.join(data,'cache','mod-risks',digest(dir)+'.'+kind+'.json');
 
@@ -51,45 +54,58 @@ async function bytes(zip,entry,limit){
   for await(const part of await zip.openReadStreamPromise(entry))chunks.push(part);
   return Buffer.concat(chunks);
 }
-function modIdentities(body){
-  return body.split(/\[\[mods\]\]/i).slice(1).map(section=>{
-    const {slug:id,version}=resourceManifest(toml,'[[mods]]'+section);
-    return {id,version};
-  }).filter(mod=>mod.id);
+const fabricFile='fabric.mod.json', header='META-INF/MANIFEST.MF';
+async function archiveDeclarations(zip,loader,libraries,budget,depth=0){
+  if(zip.entryCount>65000)throw Error('模组目录过大');
+  const entries=new Map();
+  for await(const entry of zip.eachEntry()){
+    if([toml,jarjar,header,fabricFile].includes(entry.fileName)||entry.fileName.endsWith('.jar'))
+      entries.set(entry.fileName,entry);
+  }
+  const record={mods:[],nestedMods:[],bundled:[],uncertain:false};
+  const read=async(name,limit=256*1024)=>(await bytes(zip,entries.get(name),limit)).toString();
+  let children=[];
+  if(loader==='fabric'){
+    if(!entries.has(fabricFile))return record;
+    const descriptor=fabricManifest(await read(fabricFile));
+    record.mods=descriptor.mods;children=descriptor.nested.map(file=>({path:file}));
+  }else{
+    if(entries.has(toml)){
+      const body=await read(toml);
+      const manifest=body.includes('${file.jarVersion}')&&entries.has(header)?await read(header):'';
+      const version=manifest.match(/^Implementation-Version:[ \t]*(.+)$/im)?.[1]?.trim();
+      record.mods=neoForgeManifest(body,version);
+    }
+    if(entries.has(jarjar))children=JSON.parse(await read(jarjar)).jars;
+  }
+  for(const dep of children){
+    const entry=entries.get(dep.path);
+    const lib=libraries.find(l=>dep.identifier?.group===l.group&&dep.identifier?.artifact===l.artifact);
+    const declared=dep.version?.artifactVersion;
+    let confirmed=false;
+    try{
+      if(!entry||depth>=4||entry.uncompressedSize>nestedLimit||entry.uncompressedSize>budget.remaining||budget.count++>=128)
+        throw Error('嵌套模组超过检查范围');
+      budget.remaining-=entry.uncompressedSize;
+      const inner=await yauzl.fromBufferPromise(await bytes(zip,entry,nestedLimit),{autoClose:false});
+      try{
+        const child=await archiveDeclarations(inner,loader,libraries,budget,depth+1);
+        record.nestedMods.push(...child.mods,...child.nestedMods);
+        record.bundled.push(...child.bundled);
+        if(child.uncertain)record.uncertain=true;
+        confirmed=lib&&child.mods.some(m=>m.id===lib.id&&m.version===declared);
+      }finally{inner.close();}
+    }catch{record.uncertain=true;}
+    if(lib)record.bundled.push({id:lib.id,version:confirmed?declared:null});
+  }
+  return record;
 }
-async function inspectJar(file,size,libraries){
+async function inspectJar(file,size,libraries,loader){
   const handle=await fs.open(file,'r');
   try{
     const zip=await yauzl.fromRandomAccessReaderPromise(new MetadataReader(handle,size),size,{autoClose:false});
-    try{
-      if(zip.entryCount>65000)throw Error('模组目录过大');
-      let mods=[], descriptor=[];
-      const nested=new Map();
-      for await(const entry of zip.eachEntry()){
-        if(entry.fileName===toml)mods=modIdentities((await bytes(zip,entry,256*1024)).toString());
-        if(entry.fileName===jarjar)descriptor=JSON.parse((await bytes(zip,entry,256*1024)).toString()).jars;
-        if(entry.fileName.startsWith('META-INF/jarjar/')&&entry.fileName.endsWith('.jar'))nested.set(entry.fileName,entry);
-      }
-      const bundled=[];
-      for(const dep of descriptor){
-        const lib=libraries.find(l=>dep.identifier?.group===l.group&&dep.identifier?.artifact===l.artifact);
-        if(!lib)continue;
-        const version=dep.version?.artifactVersion;
-        // A competing coordinate already rules out the observed runtime.
-        if(version!==lib.version){bundled.push({id:lib.id,version});continue;}
-        const inner=await yauzl.fromBufferPromise(await bytes(zip,nested.get(dep.path),16*1024*1024),{autoClose:false});
-        try{
-          let confirmed=false;
-          for await(const entry of inner.eachEntry()){
-            if(entry.fileName!==toml)continue;
-            confirmed=modIdentities((await bytes(inner,entry,256*1024)).toString()).some(m=>m.id===lib.id&&m.version===version);
-            break;
-          }
-          bundled.push({id:lib.id,version:confirmed?version:null});
-        }finally{inner.close();}
-      }
-      return {mods,bundled};
-    }finally{zip.close();}
+    try{return await archiveDeclarations(zip,loader,libraries,{remaining:64*1024*1024,count:0});}
+    finally{zip.close();}
   }finally{await handle.close();}
 }
 
@@ -114,15 +130,18 @@ async function configured(base,mod){
   return mod.defaultValue;
 }
 
-async function inventory(base,rules,data){
+async function inventory(base,rules,data,loader){
   const dir=path.join(base,'mods');await noLinks(dir);
-  const files=(await fs.readdir(dir,{withFileTypes:true})).filter(e=>e.isFile()&&/\.jar$/i.test(e.name));
-  if(files.length>10000)return [];
+  const entries=await fs.readdir(dir,{withFileTypes:true});
+  const files=entries.filter(e=>e.isFile()&&/\.jar$/i.test(e.name));
+  if(files.length>10000)throw Error('模组数量超过本次检查范围');
   const libraries=rules.map(rule=>rule.library).filter(Boolean);
   const related=rules.flatMap(rule=>rule.relatedSources||[]);
-  const key=digest(JSON.stringify([inventoryVersion,libraries,related.map(s=>[s.id,s.version])]));
+  const key=digest(JSON.stringify([inventoryVersion,loader,libraries,related.map(s=>[s.id,s.version])]));
   const cache=cachePath(data,dir,'metadata'),old=cache?await json(cache).catch(()=>null):null;
   const next=Object.create(null),rows=[];
+  if(entries.some(e=>e.isSymbolicLink()&&/\.jar$/i.test(e.name)))
+    rows.push({mods:[],nestedMods:[],bundled:[],uncertain:true,unreadable:true});
   let changed=!old||old.key!==key||Object.keys(old.files||{}).length!==files.length;
   await parallel(files,async entry=>{
     const file=path.join(dir,entry.name),stat=await fs.lstat(file);
@@ -131,29 +150,34 @@ async function inventory(base,rules,data){
     let row=old?.key===key && old.files?.[entry.name];
     if(!row||row.stamp!==stamp){
       changed=true;
-      row={stamp,...await inspectJar(file,stat.size,libraries)};
-      if(related.some(s=>row.mods.some(m=>m.id===s.id&&m.version===s.version)))
-        row.sha256=await hash(file,'sha256');
+      try{row={stamp,...await inspectJar(file,stat.size,libraries,loader)};}
+      catch{row={stamp,mods:[],nestedMods:[],bundled:[],uncertain:true,unreadable:true};}
     }
-    next[entry.name]=row;rows.push(row);
+    if(!row.sha256&&(row.mods.some(hasPinnedModSource)||related.some(s=>row.mods.some(m=>m.id===s.id&&m.version===s.version)))){
+      row.sha256=await hash(file,'sha256');changed=true;
+    }
+    next[entry.name]=row;rows.push({...row,file:'mods/'+entry.name});
   },6);
-  if(cache&&changed)await writeJSON(cache,{key,files:next}).catch(()=>{});
+  if(cache&&changed&&!rows.some(row=>row.uncertain))await writeJSON(cache,{key,files:next}).catch(()=>{});
   return rows;
 }
 
 export async function installedModRisks(settings,id,metadata,{data,rules=modRiskRules,onError}={}){
   const target=instanceTarget(metadata),loader=loaderVersion(metadata,target.loader);
   const relevant=rules.filter(r=>r.platform.minecraft===target.minecraft&&r.platform.loader===target.loader&&r.platform.loaderVersion===loader);
-  if(!relevant.length)return [];
+  if(!['neoforge','fabric'].includes(target.loader))return [];
   try{
     const instance=inside(settings.gameRoot,'versions/'+id);
     const base=settings.instanceSettings?.[id]?.isolated===false?settings.gameRoot:instance;
     await noLinks(instance);
     if(!(await fs.stat(path.join(instance,id+'.json'))).isFile())return [];
-    const rows=await inventory(base,relevant,data),results=[];
+    const rows=await inventory(base,relevant,data,target.loader);
+    const overrides=await dependencyOverrides(base,target.loader);
+    if(rows.some(row=>row.uncertain)||!overrides)onError?.(Error('部分模组清单或加载器设置未能完整核对'));
+    const results=declaredModRisks(rows,{...target,loaderVersion:loader},overrides);
     for(const rule of relevant){
       const lib=rule.library;
-      if(lib && rows.some(r=>r.mods.some(m=>m.id===lib.id)||r.bundled.some(m=>m.id===lib.id&&m.version!==lib.version)))continue;
+      if(lib && rows.some(r=>r.unreadable||r.mods.some(m=>m.id===lib.id)||r.bundled.some(m=>m.id===lib.id&&m.version!==lib.version)))continue;
       const matches=[];
       for(const mod of rule.mods){
         const owners=rows.filter(r=>r.mods.some(m=>m.id===mod.id));
@@ -176,12 +200,16 @@ export async function installedModRisks(settings,id,metadata,{data,rules=modRisk
   }catch(error){if(error.code!=='ENOENT')onError?.(error);return [];} // An advisory must never prevent launching.
 }
 
-export async function confirmModRisks(data,instance,risks,ask){
+export async function confirmModRisks(data,instance,risks,ask,{incomplete=false}={}){
+  if(incomplete&&!risks.length)return true;
   const file=cachePath(data,instance,'ack');
-  const current=risks.map(r=>r.fingerprint).sort().join('.');
   const previous=await json(file).catch(()=>null);
-  if(previous?.accepted===current||(!current&&!previous))return true;
-  if(current&&!await ask(risks))return false;
-  await writeJSON(file,{accepted:current}).catch(()=>{});
+  const known=new Set(typeof previous?.accepted==='string'?previous.accepted.split('.').filter(Boolean):[]);
+  const unconfirmed=risks.filter(r=>!known.has(r.fingerprint));
+  if(unconfirmed.length&&!await ask(unconfirmed))return false;
+  const next=incomplete?known:new Set();
+  for(const risk of risks)next.add(risk.fingerprint);
+  const accepted=[...next].sort().join('.');
+  if(accepted!==previous?.accepted&&(accepted||previous))await writeJSON(file,{accepted}).catch(()=>{});
   return true;
 }

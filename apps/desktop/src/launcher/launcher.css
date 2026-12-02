@@ -80,3 +80,7 @@ html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *:
 .mod-risk-paths code { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: .78rem; }
 .mod-risk-paths button { margin-top: .25rem; }
 .mod-risk-sources a { color: var(--desk-accent, var(--accent)); font-size: .8125rem; text-decoration: underline; text-underline-offset: .2em; }
+.mod-risk-file-list { margin: 0; padding-inline-start: 1.2em; font-size: .8rem; overflow-wrap: anywhere; }
+.mod-risk-review { display: grid; gap: 1rem; }
+.mod-risk-review nav { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.mod-risk-review nav span { margin-inline-end: auto; }

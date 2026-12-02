@@ -796,8 +796,8 @@ export async function createServices({
         scanIncomplete=true;
         log('[模组兼容检查] '+error.message);
       }});
-      const proceed = scanIncomplete || await confirmModRisks(data,inside(settings.gameRoot,'versions/'+id),risks,items=>
-        askDecision('已安装模组的兼容提醒','继续后，相同实例与配置将记住本次选择。','继续启动',controller.signal,{risks:items,instance:id}));
+      const proceed = await confirmModRisks(data,inside(settings.gameRoot,'versions/'+id),risks,items=>
+        askDecision('已安装模组的兼容提醒','继续后，相同实例与配置将记住本次选择。','继续启动',controller.signal,{risks:items,instance:id}),{incomplete:scanIncomplete});
       if(!proceed){controller.abort();throw Error('用户取消启动');}
       if(direct?.mode==='host')lobby.setGame(await describeRoomInstance(settings.gameRoot,id,settings.instanceSettings,presetCatalog.list()));
       phase({ phase: "正在验证皮肤站账号", busy: true });
