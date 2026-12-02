@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {createHash,X509Certificate} from 'node:crypto';
 import {RELEASE_ROOT,verifyRelease} from '../packages/engine/core/update-sources.mjs';
 import {updateManifest} from '../apps/community-server/src/update-trust.mjs';
@@ -50,6 +51,14 @@ for(const arch of ['x64','ia32']){
   assert.match(raw.sha256,/^[0-9a-f]{64}$/,arch+' 桌面安装程序缺少完整性信息');
   artifact('v'+info.version,file.url,file.size,'sha512',file.sha512,'base64',raw.sha256);
 }
+const pins=new URL('./published-extensions/',import.meta.url);
+for(const file of await fs.readdir(pins)){
+  if(!/^\d+\.\d+\.\d+\.json$/.test(file))continue;
+  const {archives}=JSON.parse(await fs.readFile(new URL(file,pins),'utf8'));
+  for(const {name,size,sha256} of Object.values(archives)){
+    artifact('v'+file.slice(0,-5),name,size,'sha256',sha256);
+  }
+}
 const community=updateManifest(JSON.parse(await feed('community-update.json')));
 artifact('v'+community.version,community.file.url,community.file.size,'sha512',community.file.sha512);
 let certificate;
@@ -66,4 +75,4 @@ for(const name of ['android-latest.json','game-runtime-latest.json']){
   payloads.push({url:info.url,size:info.size,algorithm:'sha256',digest:info.sha256,encoding:'hex'});
 }
 for(let i=0;i<payloads.length;i+=2)await Promise.all(payloads.slice(i,i+2).map(checkAsset));
-console.log('7 份签名清单通过，'+payloads.length+' 个安装包和运行时附件已检查。');
+console.log('7 份签名清单通过，已检查 '+payloads.length+' 个发布附件。');

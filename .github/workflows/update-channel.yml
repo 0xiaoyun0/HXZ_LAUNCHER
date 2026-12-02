@@ -14,6 +14,7 @@ on:
     paths:
       - '.github/workflows/update-channel.yml'
       - 'scripts/check-public-updates.mjs'
+      - 'scripts/published-extensions/*.json'
       - 'scripts/*update*.mjs'
       - 'scripts/prepare-*-draft.mjs'
 
