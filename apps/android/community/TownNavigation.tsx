@@ -1,5 +1,5 @@
 import {useState,useSyncExternalStore,type CSSProperties} from 'react';
-import {Archive,AudioLines,Boxes,Compass,Gamepad2,LayoutGrid,ListChecks,MessageCircle,MessagesSquare,Users,UserRound} from 'lucide-react';
+import {Archive,AudioLines,Boxes,Compass,Gamepad2,ListChecks,MessageCircle,MessagesSquare,Users,UserRound} from 'lucide-react';
 import {Link,useLocation} from 'react-router-dom';
 import {CommunityDirectory} from '../../desktop/src/launcher/Social';
 
@@ -38,7 +38,12 @@ export function TownSectionBar({membersToolbar}:{membersToolbar?: (node:HTMLDivE
     {(community||game||section===0)&&<nav className="town-section-bar" aria-label={community?'社区导航':game?'游戏内容':'聊天频道'}>
       {(community?communityTabs:game?gameTabs:chatTabs).map(({path,label,icon:Icon})=><Link key={path} to={path}
         aria-current={pathname===path||(path==='/community/forum'&&pathname.startsWith(path+'/'))?'page':undefined}><Icon size={17} aria-hidden/>{label}</Link>)}
-      {community&&<button type="button" aria-label="全部栏目" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}><LayoutGrid size={17} aria-hidden/>栏目</button>}
+      {community&&<button type="button" aria-label="全部栏目" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
+        {/* WebView 83 can lay out SVG rects but omit them from the Android surface. */}
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 3h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1z M15 3h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1V4q0-1 1-1z M4 14h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1z M15 14h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1z"/>
+        </svg>栏目
+      </button>}
       {membersToolbar&&pathname==='/community'&&<div className="town-members-slot" ref={membersToolbar}/>}
     </nav>}
     <CommunityDirectory open={open} close={()=>setOpen(false)}/>
