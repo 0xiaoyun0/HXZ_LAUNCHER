@@ -9,6 +9,9 @@ import {RELEASE_ROOT} from '../packages/engine/core/update-sources.mjs';
 import {publishedAssets} from './published-extension-assets.mjs';
 import './ensure-linking.mjs';
 
+// The published archives use 08:00 in their DOS headers and 00:00Z in their
+// extended timestamps. yazl derives the DOS fields from the process time zone.
+process.env.TZ='Asia/Shanghai';
 const {version}=JSON.parse(await fs.readFile('package.json','utf8'));
 const ui=path.resolve('apps/desktop/dist'),manifestPath=path.join(ui,'.vite/manifest.json');
 const modules=JSON.parse(await fs.readFile(manifestPath,'utf8'));
