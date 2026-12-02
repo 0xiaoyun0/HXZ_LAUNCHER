@@ -93,6 +93,7 @@ try {
  if(!page)throw Error('WebView2 未就绪 '+(last?.message||''));
  page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>console.log('QA WebView crashed'));
  page.setDefaultTimeout(10000);
+ await page.waitForFunction(()=>typeof window.launcher?.invoke==='function',undefined,{timeout:30000});
  const native=(action,input={})=>page.evaluate(([a,i])=>window.launcher.invoke(a,i),[action,input]);
  const capture=async name=>{
    await page.evaluate(()=>document.fonts.ready);
