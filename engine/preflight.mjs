@@ -8,6 +8,8 @@ import {runtimeHome} from '../packages/engine/core/game-storage.mjs';
 import {systemArchitecture} from '../packages/engine/core/platform.mjs';
 import {inside} from '../packages/engine/core/io.mjs';
 import {installedModRisks} from '../packages/engine/core/mod-risks.mjs';
+import {instanceTarget} from '../packages/engine/core/mod-plan.mjs';
+import {loaderVersion} from '../packages/engine/core/room-instance.mjs';
 
 const runtime={readVersion,findJava,inspectJava,architecture:systemArchitecture};
 const isFile=async file=>fs.stat(file).then(s=>s.isFile()&&s.size>0,()=>false);
@@ -50,5 +52,7 @@ export async function preflight(snapshot,id,{roots=[],tools=runtime,data}={}){
  const risks=metadata?await installedModRisks(settings,id,metadata,{data,onError:()=>{scanIncomplete=true;}}):[];
  if(scanIncomplete)add('mod-risk-scan','模组兼容检查','unknown','部分模组文件无法读取。文件下载或更新完成后，可以重新检查。');
  for(const risk of risks)add('mod-risk-'+risk.id,risk.title,'warning',risk.detail,'mod-risk');
- return {instance:id,name:game.name||id,checks,risks,checkedAt:Date.now()};
+ const target=metadata?instanceTarget(metadata):null;
+ const platform=target&&{...target,loaderVersion:loaderVersion(metadata,target.loader)};
+ return {instance:id,name:game.name||id,platform,checks,risks,checkedAt:Date.now()};
 }

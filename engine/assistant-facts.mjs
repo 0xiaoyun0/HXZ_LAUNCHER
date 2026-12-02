@@ -55,6 +55,19 @@ function riskFacts(risks) {
   return lines;
 }
 
+function platformFacts(platform) {
+  if (!platform) return [];
+  // Version metadata sometimes falls back to the user's private instance name.
+  const facts=[];
+  if (/^(?:\d{1,2}\.\d{1,2}(?:\.\d{1,2})?(?:-(?:pre|rc)\d+)?|\d{2}w\d{2}[a-z])$/.test(platform.minecraft))
+    facts.push('Minecraft '+platform.minecraft);
+  if (['fabric','quilt','forge','neoforge'].includes(platform.loader)) {
+    const version=/^\d[0-9a-zA-Z.+_-]{0,60}$/.test(platform.loaderVersion) ? platform.loaderVersion : '';
+    facts.push(['加载器',platform.loader,version].filter(Boolean).join(' '));
+  }
+  return facts;
+}
+
 // Only render selected facts. Raw reports contain paths, arguments, account names and IPs.
 export async function assistantFacts(input, {crash, instance}) {
   const facts = [];
@@ -64,7 +77,7 @@ export async function assistantFacts(input, {crash, instance}) {
   } else if (input.mode === 'instance') {
     if (typeof input.id !== 'string' || !input.id) throw Error('请选择要检查的实例');
     const check = await instance(input.id);
-    facts.push('当前实例的启动前检查');
+    facts.push('当前实例的启动前检查',...platformFacts(check.platform));
     for (const row of check.checks) {
       if (!['root','files','java','memory','mod-risk-scan'].includes(row.id)) continue;
       const details = row.id === 'memory' ? row.detail.match(/\d+ MB/)?.[0]
@@ -98,8 +111,8 @@ export async function assistantFacts(input, {crash, instance}) {
     // An instance may already have been moved. Its current inventory is optional.
     if (report.id) {
       const current = await instance(report.id).catch(()=>null);
-      const currentRisks = riskFacts(current?.risks);
-      if (currentRisks.length) facts.push('当前实例复核（文件可能与崩溃当时不同）', ...currentRisks);
+      const currentFacts = [...platformFacts(current?.platform),...riskFacts(current?.risks)];
+      if (currentFacts.length) facts.push('当前实例复核（文件可能与崩溃当时不同）', ...currentFacts);
     }
   } else throw Error('未知的助手任务');
   const question = questionText(input.question);

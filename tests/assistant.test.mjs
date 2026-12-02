@@ -101,7 +101,7 @@ test('ongoing requests can be cancelled, timed out and retried from a new previe
 
 test('instance and crash summaries select structured evidence and exclude free-form report, identities and private paths',async()=>{
   const privateData='private-person@example.test C:\\Users\\private-user\\world server.internal';
-  const instance=async()=>({checks:[{id:'java',title:'Java 环境',detail:'Java 21 · x64 '+privateData,status:'ok'},
+  const instance=async()=>({platform:{minecraft:'1.21.1',loader:'neoforge',loaderVersion:'21.1.250'},checks:[{id:'java',title:'Java 环境',detail:'Java 21 · x64 '+privateData,status:'ok'},
     {id:'account',title:'角色',detail:privateData,status:'ok'}],risks:[{kind:'missing-dependency',dependencyId:'helper_core',requirement:'[2.0,3.0)',matched:[{id:'machine',version:'2.0'}],detail:privateData,files:[privateData],evidence:[]}]});
   const crash=async()=>({id:privateData,created:5,issue:{code:'mods'},code:1,
     summary:'java.lang.NoSuchMethodError: '+privateData,log:privateData,reports:[{content:privateData}],
@@ -109,6 +109,7 @@ test('instance and crash summaries select structured evidence and exclude free-f
   for (const mode of ['instance','crash']) {
     const text=await assistantFacts({mode,id:privateData,created:5},{instance,crash});
     assert.ok(text.includes('machine'));
+    assert.ok(text.includes('Minecraft 1.21.1') && text.includes('neoforge 21.1.250'));
     assert.ok(text.includes('helper_core · 声明范围 [2.0,3.0)'));
     assert.doesNotMatch(text,/private-|server\.internal/);
     if(mode==='crash')assert.match(text,/machine 依赖 metal · 要求 2.0 or above · 实际 未安装/);
