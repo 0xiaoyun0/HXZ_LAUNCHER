@@ -10,7 +10,7 @@ import {promisify} from 'node:util';
 import {buildTrialBox} from '../scripts/build-trial-box.mjs';
 import {crashFingerprint,compareTrials,sameCrash} from '../engine/repair-trial-probe.mjs';
 import {runTrialJvm} from '../engine/assistant-repair-trial.mjs';
-import {trialJdk} from '../engine/repair-trial-inputs.mjs';
+import {trialJdk,snapshotTrialJdk} from '../engine/repair-trial-inputs.mjs';
 import {clientEntrypoints} from '../engine/repair-trial-class.mjs';
 
 const text='java.lang.IllegalStateException: Tooltip fixture failed\n\tat TRANSFORMER/fixture@1/town.fixture.Fault.tick(Fault.java:11)';
@@ -55,7 +55,8 @@ public class Guard {
     await promisify(execFile)(path.join(jdk,'bin','javac.exe'),[path.join(inputs,'Guard.java')],{windowsHide:true});
     const previous=process.env.HXZ_TRIAL_PRIVATE_TEST;process.env.HXZ_TRIAL_PRIVATE_TEST='must not enter JVM';
     t.after(()=>{if(previous===undefined)delete process.env.HXZ_TRIAL_PRIVATE_TEST;else process.env.HXZ_TRIAL_PRIVATE_TEST=previous;});
-    const common={broker,inputs,writable,controls,jdk,tool:'java',cwd:writable,seconds:30};
+    const image=await snapshotTrialJdk(jdk,inputs);
+    const common={broker,inputs,writable,controls,jdk:image,tool:'java',cwd:writable,seconds:30};
     const r=await runTrialJvm({...common,args:['-cp',inputs,'Guard',secret,String(server.address().port)]});
     assert.equal(r.code,0,r.early);assert.match(r.tail,/TRIAL_ISOLATION_OK/);
     assert.equal(await fs.readFile(secret,'utf8'),'isolated');assert.equal(await fs.readFile(path.join(writable,'writable-test'),'utf8'),'ok');

@@ -129,6 +129,7 @@ internal static class TrialBox {
             limits.jobMemory=UIntPtr.Size==8?new UIntPtr(8192UL*1024*1024):new UIntPtr(0xe0000000u);
             Check(SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(ExtendedLimits))),"job limits");
             string exe=Path.GetFullPath(a[2]);
+            if(exe.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase))exe=drive+exe.Substring(root.Length);
             string args=File.ReadAllText(a[3]).Replace(root.Replace('\\','/')+"/",drive+"/");
             string argsPath=Path.Combine(a[1],"trial.args");File.WriteAllText(argsPath,args,new UTF8Encoding(false));
             string mappedWork=drive+Path.GetFullPath(a[1]).Substring(root.Length);

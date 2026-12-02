@@ -7,7 +7,7 @@ import {promisify} from 'node:util';
 import {buffer} from 'node:stream/consumers';
 import yazl from 'yazl';
 import {inside,noLinks,parallel} from '../packages/engine/core/io.mjs';
-import {argfile,snapshotTrial,trialJdk,launchArgs} from './repair-trial-inputs.mjs';
+import {argfile,snapshotTrial,snapshotTrialJdk,trialJdk,launchArgs} from './repair-trial-inputs.mjs';
 import {clientEntrypoints} from './repair-trial-class.mjs';
 import {sourceProject} from './assistant-source-project.mjs';
 import {probePath,titleProbe,crashFingerprint,sameCrash,compareTrials} from './repair-trial-probe.mjs';
@@ -73,6 +73,12 @@ function compileMessage(result,base){
   const text=result.early.replaceAll(base,'[试验]').replaceAll(base.replaceAll('\\','/'),'[试验]').replace(/[\x00-\x08\x0b-\x1f]/g,' ').slice(0,1800);
   return text.trim()||'Java 退出码 '+result.code;
 }
+function unavailableJvm(code){
+  const status=new Map([[-1073741515,'隔离 JDK 的本机运行库无法加载。'],[-1073741502,'Windows 无法初始化隔离 JDK 的运行库。'],
+    [-1073741816,'Windows 无法建立有效的隔离进程句柄。'],[126,'Windows 隔离进程未能启动。']]).get(code);
+  if(!status)return;
+  const error=Error(status+' 请检查或重新安装 x64 JDK 21 及 Microsoft Visual C++ 运行库后重试。');error.trialUnavailable=true;throw error;
+}
 async function compiledClasses(root,project){
   const classes=[],probeFile=probePath+'.class';
   let observer,count=0,total=0;
@@ -115,7 +121,7 @@ export async function runSourceTrial(request){
   return runIsolatedSourceTrial(request,path.join(import.meta.dirname,'resources','repair-trial','TrialBox.exe'));
 }
 // The explicit broker argument is for the native acceptance runner. IPC supplies no path.
-export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,title,slug,mixins=[],crash,signal,progress},broker){
+export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,title,slug,mixins=[],crash,signal,progress},broker,qaEvidence){
   if(process.platform!=='win32')return {phase:'unavailable',message:'此试验需要 Windows AppContainer 和 x64 JDK 21。'};
   let temp,compiled=false,baseline,candidate,step='快照';
   const signature=crashFingerprint(crash);
@@ -124,12 +130,13 @@ export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,tit
     fingerprint:signature?{exception:signature.exception,frame:signature.frame}:null,...extra});
   try{
     const p=sourceProject({kind:'sourcePatch',title,slug:slug||files?.[0]?.path?.split('/')[3],files,mixins});
-    const project={...p,folder:'town/hxz/repair/'+p.slug+'/',modid:'hxzfix_'+p.slug},jdk=await trialJdk();
+    const project={...p,folder:'town/hxz/repair/'+p.slug+'/',modid:'hxzfix_'+p.slug},originalJdk=await trialJdk();
     if(!await fs.stat(broker).then(s=>s.isFile(),()=>false))return report('unavailable','此安装包缺少 Windows 隔离试验组件。');
     signal?.throwIfAborted();
     temp=await privateScratch(gameRoot,broker);
     const inputs=path.join(temp,'input'),controls=path.join(temp,'host'),build=path.join(temp,'build'),classes=path.join(build,'classes');
     await Promise.all([inputs,controls,classes,path.join(build,'tmp')].map(p=>fs.mkdir(p,{recursive:true})));
+    const jdk=await snapshotTrialJdk(originalJdk,inputs,signal);
     const s=await snapshotTrial({gameRoot,id,cwd,metadata,inputs,signal,progress});
     step='编译';progress?.({label:step,status:'running',detail:'使用实例实际加载器、游戏类和模组依赖编译 Java 源码。'});
     const nonce=randomUUID(),sources=[];
@@ -139,7 +146,7 @@ export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,tit
     const compiler=await runTrialJvm({broker,inputs,controls,jdk,writable:build,cwd:build,tool:'java',seconds:120,signal,
       args:['-Xmx768m','-Dfile.encoding=UTF-8','-Duser.language=en','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-Djava.io.tmpdir='+path.join(build,'tmp'),
         '-m','jdk.compiler/com.sun.tools.javac.Main','-proc:none','-implicit:none','-encoding','UTF-8','-source','21','-target','21','-classpath',cp,'-d',classes,...sources]});
-    if(compiler.code!==0)return report(compiler.code===126?'unavailable':'failed','隔离编译失败：'+compileMessage(compiler,temp));
+    if(compiler.code!==0){unavailableJvm(compiler.code);return report('failed','隔离编译失败：'+compileMessage(compiler,temp));}
     const output=await compiledClasses(classes,project);compiled=true;
     const digest=sha(output.artifact);
     async function launch(label,patched){
@@ -152,7 +159,8 @@ export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,tit
       await writePrivate(mods,'hxz-trial-observer.jar',output.observer);
       if(patched)await writePrivate(mods,project.modid+'.jar',output.artifact);
       const run=await runTrialJvm({broker,inputs,controls,jdk,tool:'java',cwd:game,writable:game,args:launchArgs(s,game),seconds:360,signal});
-      if(run.code===126)throw Error('Windows 无法启动隔离游戏进程：'+compileMessage(run,temp));
+      if(qaEvidence)await qaEvidence(label,run,game);
+      if(!run.window)unavailableJvm(run.code);
       if(run.code===123)throw Error('隔离进程达到写入限制或可用磁盘空间过低，已结束此次试启动。');
       return {code:run.code,window:run.window,title:run.tail.includes('HXZ_TITLE_STABLE_'+nonce),crashText:await reports(game)};
     }
@@ -163,7 +171,7 @@ export async function runIsolatedSourceTrial({gameRoot,id,cwd,metadata,files,tit
     if(verdict.phase==='passed')await s.recheck();
     return report(verdict.phase,verdict.message,verdict.phase==='passed'?{artifact:output.artifact,digest,recheck:s.recheck}:{});
   }catch(e){
-    return report(signal?.aborted?'cancelled':step==='快照'?'unavailable':'failed',signal?.aborted?'试验已取消。':String(e.message||e).slice(0,1500));
+    return report(signal?.aborted?'cancelled':step==='快照'||e.trialUnavailable?'unavailable':'failed',signal?.aborted?'试验已取消。':String(e.message||e).slice(0,1500));
   }finally{
     if(temp)await fs.rm(temp,{recursive:true,force:true,maxRetries:4,retryDelay:250}).catch(()=>{});
   }

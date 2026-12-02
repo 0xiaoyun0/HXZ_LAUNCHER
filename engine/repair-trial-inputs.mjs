@@ -26,6 +26,32 @@ export async function trialJdk(){
   }
   throw Error('隔离编译需要本机已安装的 Windows x64 JDK 21。请安装到 Program Files 后重试。');
 }
+// A JDK installed in a CI tool cache or a user's runtime directory might not be
+// readable to AppContainers. Grant only the immutable snapshot to the trial SID.
+export async function snapshotTrialJdk(home,inputs,signal){
+  const target=path.join(inputs,'jdk'),rows=[];let size=0;
+  // Omit management/proxy settings, custom trust stores and a user's JMX passwords.
+  const runtimeFiles=/^(?:release|bin\/(?:[^/]+\/)*(?:[^/]+\.dll|java\.exe)|lib\/(?:modules|jvm\.cfg|ct\.sym|classlist|jrt-fs\.jar|fontconfig\.bfc|psfont[^/]*\.properties|tzdb\.dat|tzmappings|security\/(?:default\.policy|public_suffix_list\.dat|blocked\.certs))|conf\/(?:sound\.properties|security\/(?:java\.security|java\.policy|policy\/(?:limited|unlimited)\/\w+\.policy)))$/i;
+  async function list(relative){
+    signal?.throwIfAborted();
+    const file=inside(home,relative);await noLinks(file);const st=await fs.lstat(file);
+    if(st.isDirectory()){
+      await fs.mkdir(inside(target,relative),{recursive:true});
+      for(const entry of await fs.readdir(file,{withFileTypes:true})){
+        if(entry.isSymbolicLink()||/\.(?:pdb|debuginfo|diz)$/i.test(entry.name)||entry.name==='src.zip')continue;
+        await list(relative+'/'+entry.name);
+      }
+    }else if(st.isFile()&&runtimeFiles.test(relative)){
+      if((size+=st.size)>900*1024**2||rows.length>=4000)throw Error('JDK 运行镜像超出试验上限');
+      rows.push(relative);
+    }
+  }
+  for(const tree of ['bin','lib','conf','release'])await list(tree);
+  const drive=await fs.statfs(inputs);
+  if(drive.bavail*drive.bsize<size+384*1024**2)throw Error('试验盘没有足够空间复制专用 JDK 运行镜像。');
+  await parallel(rows,async rel=>{signal?.throwIfAborted();await fs.copyFile(inside(home,rel),inside(target,rel),constants.COPYFILE_EXCL|constants.COPYFILE_FICLONE);},10);
+  return target;
+}
 
 // Only catalogued artifacts enter this read-only snapshot. No launcher account,
 // world, options, server list, arbitrary config or executable pre-launch hook.
