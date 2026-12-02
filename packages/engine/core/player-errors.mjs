@@ -27,6 +27,7 @@ const catalogue = {
   heap: ['Java 无法分配游戏内存', '在实例配置或全局设置里降低最大内存、关闭占用内存的程序，再运行启动前检查。', 'memory', 'player'],
   outOfHeap: ['游戏用完了分配的内存', '在「启动前检查」查看实际内存。如果机器还有余量，适当提高实例内存后重试。', 'memory', 'player'],
   java: ['Java 版本或路径不适合这个实例', '打开实例配置，选择自动匹配 Java，再运行启动前检查。', 'java', 'player'],
+  javaAgent: ['Java 未能加载启动代理', '在实例的「启动前检查」核对 Java 路径和版本后重试。如果仍然失败，把诊断摘要交给启动器维护者。', 'preflight', 'admin-if-repeated'],
   gameFiles: ['实例缺少启动文件', '在游戏库打开这个实例的「启动前检查」，按缺失项修复；导入的整合包可以从原包重新导入。', 'preflight', 'player'],
   mod: ['模组或依赖与实例版本不匹配', '在实例文件中核对近期变更的模组、依赖和加载器版本。如果无法判断冲突项，可以使用 AI 辅助排查。', 'preflight', 'ai'],
   crash: ['游戏进程异常退出', '重新打开启动前检查。如果问题能重复出现，记录退出前最后一个操作，可以用 AI 辅助排查或交给整合包维护者。', 'preflight', 'ai'],
@@ -84,6 +85,7 @@ export function playerError(value, operation = '') {
   else if (has(/请先登录|需要登录|登录后才|未登录|缺少皮肤站登录凭据/)) code = 'login';
   else if (has(/没有.*权限|仅管理员|需要管理员|forbidden|\b403\b/i)) code = download ? 'sourceDenied' : 'permission';
   else if (has(/OutOfMemoryError|java heap space|内存耗尽/i)) code = 'outOfHeap';
+  else if (area==='game' && has(/AddToSystemClassLoaderSearch|processing of -javaagent failed|unable to add .+\.jar to system class path/i)) code = 'javaAgent';
   else if (has(/could not reserve|invalid (?:maximum|initial) heap|内存.*(?:范围|分配失败|超限)|无法分配.*内存/i)) code = 'heap';
   else if (has(/UnsupportedClassVersion|class file version|没有.*Java|Java.*(?:不兼容|版本不符合|不存在)|找不到.*Java/i)) code = 'java';
   else if (has(/mod resolution|incompatible mod|missing.*dependenc|mod loading|模组冲突|模组.*依赖/i)) code = 'mod';
@@ -91,7 +93,7 @@ export function playerError(value, operation = '') {
   else if (area==='music' && has(/ENOENT|decode|audio|媒体文件|播放失败|无法播放|not supported/i)) code = 'musicFile';
   else if (has(/404|找不到下载/)) code = download ? 'missingRemote' : undefined;
   else if (has(/\b5\d\d\b|service unavailable|服务暂时不|暂时不可用|暂时无法提供/i)) code = skin ? 'skinService' : area==='community' ? 'service' : 'remote';
-  else if (has(/fetch failed|failed to fetch|network|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket|unknownhost|TLS|SSL|timeout|超时|低速|无法连接|连接.*中断|断开|下载失败|HXZUP_OFFLINE/i)) code = skin ? 'skinNetwork' : download ? 'download' : 'network';
+  else if (has(/fetch failed|failed to fetch|network|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket|unknownhost|(?:^|[^a-z])(?:TLS|SSL)|timeout|超时|低速|无法连接|连接.*中断|断开|下载失败|HXZUP_OFFLINE/i)) code = skin ? 'skinNetwork' : download ? 'download' : 'network';
   else if (has(/进程.*退出|游戏.*崩溃|游戏未正常退出|exit code/i)) code = 'crash';
   else if (operation==='interface.page') code = 'page';
   return build(code || 'unknown', area);
