@@ -26,7 +26,7 @@ const title='幻想镇 3rd.exe';
 const dist=path.resolve(process.env.HXZ3_TEST_DIST||path.join('release',version,'windows-'+architecture));
 let exe=path.join(dist,title);
 const home=await fs.mkdtemp(path.join(os.tmpdir(),'hxz-third-check-'));
-const gameRoot=path.join(home,'game'),artifacts=path.resolve(process.env.HXZ3_TEST_ARTIFACTS||path.join('.preview',architecture==='x64'?'':'ia32'));
+const gameRoot=path.join(home,'游戏库🌱'),artifacts=path.resolve(process.env.HXZ3_TEST_ARTIFACTS||path.join('.preview',architecture==='x64'?'':'ia32'));
 const sampleDays={};
 for(const [offset,minutes] of [[0,42],[1,80],[2,24],[4,115],[6,90],[8,25],[11,127],[13,40],[17,65],[22,33],[31,122],[40,83],[42,39],[49,63],[53,31],[61,75],[73,92],[88,24],[94,124],[108,40],[127,68],[141,131],[160,36]]){
   const day=new Date(Date.now()+8*3600000-offset*86400000).toISOString().slice(0,10);sampleDays[day]=minutes*60000;
