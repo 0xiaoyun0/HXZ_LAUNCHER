@@ -41,7 +41,7 @@ async function answerText(response) {
   catch { throw Error('返回格式无法读取，请确认服务兼容 Chat Completions'); }
   const content = data?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) throw Error('模型没有返回建议，请检查模型或重新尝试');
-  return content.trim().slice(0,24000);
+  return content.trim();
 }
 
 export function launcherAssistant({home,seal,open,crash,instance,request=fetch,now=Date.now,timeoutMs=60000}) {
@@ -89,9 +89,10 @@ export function launcherAssistant({home,seal,open,crash,instance,request=fetch,n
       await fs.rm(file,{force:true}); invalidate(); return publicConfig(defaults);
     }),
     preview: async input=>{
-      const settings=await config(), generation=epoch;
+      const generation=epoch, settings=await config();
+      if (epoch!==generation) throw Error('AI 配置已更改，请重新预览');
       const facts=await assistantFacts(input,{crash,instance});
-      const text=settings.key ? facts.replaceAll(settings.key,'[凭据已隐藏]') : facts;
+      const text=(settings.key ? facts.replaceAll(settings.key,'[凭据已隐藏]') : facts).slice(0,9500);
       if (epoch!==generation) throw Error('AI 配置已更改，请重新预览');
       for (const [id,item] of previews) if (item.expires<=now()) previews.delete(id);
       if (previews.size>=12) previews.delete(previews.keys().next().value);
@@ -100,8 +101,8 @@ export function launcherAssistant({home,seal,open,crash,instance,request=fetch,n
       return {ticket,text,endpoint:settings.endpoint,model:settings.model};
     },
     ask: async ({ticket})=>{
-      const settings=await config(), entry=previews.get(ticket);
-      if (!entry || entry.expires<=now() || entry.endpoint!==settings.endpoint || entry.model!==settings.model)
+      const generation=epoch, settings=await config(), entry=previews.get(ticket);
+      if (epoch!==generation || !entry || entry.expires<=now() || entry.endpoint!==settings.endpoint || entry.model!==settings.model)
         throw Error('摘要已过期，请重新预览后再发送');
       if (!settings.key) throw Error('请先在设置中添加 AI 服务的 API Key');
       if (pending) throw Error('已有 AI 请求进行中，可稍后重试');
@@ -121,7 +122,7 @@ export function launcherAssistant({home,seal,open,crash,instance,request=fetch,n
         });
         if (controller.signal.aborted || timeout.aborted) throw Error();
         previews.delete(ticket);
-        return {answer:answer.replaceAll(settings.key,'[凭据已隐藏]')};
+        return {answer:answer.replaceAll(settings.key,'[凭据已隐藏]').slice(0,24000)};
       } catch (error) {
         if (controller.signal.aborted) throw Error('已取消本次 AI 请求');
         if (timeout.aborted) throw Error('AI 响应超时，可以重试或更换模型');

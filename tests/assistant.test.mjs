@@ -79,7 +79,7 @@ test('credentials are bound to the saved endpoint, redirects and upstream errors
 test('ongoing requests can be cancelled, timed out and retried from a new preview',async t=>{
   let firstStarted, tick=0;
   const start=new Promise(resolve=>{firstStarted=resolve;});
-  const {api}=await fixture(t,{now:()=>tick,timeoutMs:45,request:async(_,init)=>{
+  const {api,options}=await fixture(t,{now:()=>tick,request:async(_,init)=>{
     firstStarted();
     await new Promise((_,reject)=>{
       const keepAlive=setTimeout(()=>reject(Error('abort did not propagate')),5000);
@@ -92,10 +92,11 @@ test('ongoing requests can be cancelled, timed out and retried from a new previe
   await assert.rejects(api.ask(view),/已有/);
   api.cancel(view);
   await assert.rejects(running,/已取消/);
-  const next=await api.preview(guide);
-  await assert.rejects(api.ask(next),/超时/);
+  const shortRequest=launcherAssistant({...options,timeoutMs:45});
+  const next=await shortRequest.preview(guide);
+  await assert.rejects(shortRequest.ask(next),/超时/);
   tick=300001;
-  await assert.rejects(api.ask(next),/重新预览/);
+  await assert.rejects(shortRequest.ask(next),/重新预览/);
 });
 
 test('instance and crash summaries select structured evidence and exclude free-form report, identities and private paths',async()=>{
@@ -113,4 +114,30 @@ test('instance and crash summaries select structured evidence and exclude free-f
     if(mode==='crash')assert.match(text,/machine 依赖 metal · 要求 2.0 or above · 实际 未安装/);
   }
   await assert.rejects(assistantFacts({mode:'crash',id:'older'},{crash,instance}),/重新打开/);
+});
+
+test('key rotation invalidates a preview still decrypting the old configuration',async t=>{
+  const {api,options}=await fixture(t);
+  await api.save(baseline);
+  let release,started;
+  const reading=new Promise(resolve=>{started=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  let first=true;
+  const other=launcherAssistant({...options,open:async bytes=>{
+    if(first){first=false;started();await gate;}
+    return options.open(bytes);
+  }});
+  const stale=other.preview(guide);
+  await reading;
+  await other.save({...baseline,key:'changed-test-credential'});
+  release();
+  await assert.rejects(stale,/重新预览/);
+});
+
+test('a provider echoing the key at the output limit cannot expose its prefix',async t=>{
+  const {api}=await fixture(t,{request:async()=>Response.json({choices:[{message:{content:'x'.repeat(23992)+baseline.key}}]})});
+  await api.save(baseline);
+  const {answer}=await api.ask(await api.preview(guide));
+  assert.doesNotMatch(answer,/local-/);
+  assert.ok(answer.length<=24000);
 });

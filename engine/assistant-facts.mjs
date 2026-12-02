@@ -104,5 +104,5 @@ export async function assistantFacts(input, {crash, instance}) {
   } else throw Error('未知的助手任务');
   const question = questionText(input.question);
   if (question) facts.push('玩家的问题',question);
-  return [...new Set(facts)].join('\n').slice(0,9500);
+  return [...new Set(facts)].join('\n');
 }
