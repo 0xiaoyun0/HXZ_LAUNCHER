@@ -49,7 +49,7 @@ const local={
   'external.open':input=>host('url.open',input),
   'window.control':input=>host('window.control',input),
   'renderer.diagnostic':async input=>(await engine).invoke('errors.report',{category:'interface',message:String(input.message||'').slice(0,1000)}),
-  'instance.preflight':async({id})=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]}),
+  'instance.preflight':async({id})=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]}),
   'profile.import':async()=>importPreferences(home,choose,await engine),
   'monitor.status':()=>monitorStatus(),'monitor.latency':input=>latency.measure('main',input),'monitor.cancel':input=>latency.cancel('main',input.requestId),
   'rtc.event':input=>rtc.event(input),

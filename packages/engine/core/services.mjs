@@ -2,6 +2,7 @@ import {DEFAULT_DESKTOP_THEME,changeDesktopTheme,themeBook} from './desktop-them
 import {WALLPAPER_DEFAULTS,wallpaperPatch,wallpaperPreferences} from './desktop-wallpaper.mjs';
 import {workspaceLayout,workspacePatch} from './desktop-workspace.mjs';
 import {managedUpdateConfig} from './managed-update.mjs';
+import {installedModRisks,confirmModRisks} from './mod-risks.mjs';
 import {installationRequest} from './install-request.mjs';
 import {downloadNodeStatus,probeDownloadNodes,cancelNodeProbe} from './source-health.mjs';
 import {createAssetExporter} from './asset-export.mjs';
@@ -674,12 +675,12 @@ export async function createServices({
     }
   }
   const decisions=new Map();
-  function askDecision(title,message,accept,signal){
+  function askDecision(title,message,accept,signal,details){
     signal?.throwIfAborted();const id=randomUUID();
     return new Promise(resolve=>{
       const finish=value=>{decisions.delete(id);signal?.removeEventListener('abort',abort);emit({type:'decision-close',id});resolve(value);};
       const abort=()=>finish(false);decisions.set(id,finish);signal?.addEventListener('abort',abort,{once:true});
-      emit({type:'decision',id,title,message,accept});
+      emit({type:'decision',id,title,message,accept,...details});
     });
   }
   async function selectJava(metadata, signal, cfg = {}, tool = false) {
@@ -789,6 +790,15 @@ export async function createServices({
         phase({ phase: "更新检查完成", busy: false });
         return { ok: true };
       }
+      const metadata = await readVersion(settings.gameRoot,id);
+      let scanIncomplete=false;
+      const risks = await installedModRisks(settings,id,metadata,{data,onError:error=>{
+        scanIncomplete=true;
+        log('[模组兼容检查] '+error.message);
+      }});
+      const proceed = scanIncomplete || await confirmModRisks(data,inside(settings.gameRoot,'versions/'+id),risks,items=>
+        askDecision('已安装模组的兼容提醒','继续后，相同实例与配置将记住本次选择。','继续启动',controller.signal,{risks:items,instance:id}));
+      if(!proceed){controller.abort();throw Error('用户取消启动');}
       if(direct?.mode==='host')lobby.setGame(await describeRoomInstance(settings.gameRoot,id,settings.instanceSettings,presetCatalog.list()));
       phase({ phase: "正在验证皮肤站账号", busy: true });
       let account;let authServer=SKIN,authMetadata;
@@ -802,7 +812,6 @@ export async function createServices({
       phase({ phase: "准备外置登录组件", busy: true });
       const authAgent = await credentialsAgent(controller.signal);
       phase({ phase: "读取实例与选择 Java", busy: true });
-      const metadata = await readVersion(settings.gameRoot, id);
       const java = await selectJava(metadata, controller.signal, cfg);
       if (!java) throw Error("没有找到 Java，请在设置中选择");
       const hxzreRequested=!direct&&settings.fecEnabled!==false&&preset?.fec?.enabled&&cfg.autoJoin;
@@ -2052,7 +2061,7 @@ export async function createServices({
         typeof input.id !== "string" ||
         !input.id ||
         /[\\/:]/.test(input.id) ||
-        !["screenshots", "versions", "saves"].includes(input.kind)
+        !["screenshots", "versions", "saves", "config"].includes(input.kind)
       )
         throw Error("实例文件夹无效");
       if (!settings.gameRoot) throw Error("请先选择游戏目录");

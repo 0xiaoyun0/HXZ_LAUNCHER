@@ -1,0 +1,187 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {Readable} from 'node:stream';
+import yauzl from 'yauzl';
+import {hash,inside,json,noLinks,parallel,writeJSON} from './io.mjs';
+import {instanceTarget} from './mod-plan.mjs';
+import {loaderVersion} from './room-instance.mjs';
+import {resourceManifest} from './resource-inventory.mjs';
+import {modRiskRules} from './mod-risk-rules.mjs';
+
+const toml = 'META-INF/neoforge.mods.toml', jarjar = 'META-INF/jarjar/metadata.json';
+const inventoryVersion = 1;
+const digest = text => createHash('sha256').update(text).digest('hex');
+const cachePath = (data,dir,kind) => data && path.join(data,'cache','mod-risks',digest(dir)+'.'+kind+'.json');
+
+// yauzl asks for two small reads per directory entry. Read ahead once per block
+// so a cold modpack scan reads the ZIP index without seeking for every class.
+class MetadataReader extends yauzl.RandomAccessReader {
+  constructor(file,size){super();this.file=file;this.size=size;this.start=0;this.page=Buffer.alloc(0);}
+  read(buffer,offset,length,position,callback){
+    if(!Number.isSafeInteger(position)||position<0||position>this.size){
+      queueMicrotask(()=>callback(Error('无效的模组 ZIP 目录位置')));return;
+    }
+    const copy=()=>this.page.copy(buffer,offset,position-this.start,position-this.start+length);
+    if(position>=this.start && position+length<=this.start+this.page.length){
+      queueMicrotask(()=>callback(null,copy()));
+      return;
+    }
+    const page=Buffer.allocUnsafe(Math.min(Math.max(length,65536),this.size-position));
+    this.file.read(page,0,page.length,position).then(({bytesRead})=>{
+      this.page=page.subarray(0,bytesRead);this.start=position;callback(null,copy());
+    },callback);
+  }
+  _readStreamForRange(start,end){
+    const file=this.file;
+    return Readable.from((async function*(){
+      for(let offset=start;offset<end;){
+        const buffer=Buffer.allocUnsafe(Math.min(65536,end-offset));
+        const {bytesRead}=await file.read(buffer,0,buffer.length,offset);
+        if(!bytesRead)throw Error('模组文件已改变');
+        offset+=bytesRead;yield buffer.subarray(0,bytesRead);
+      }
+    })());
+  }
+}
+
+async function bytes(zip,entry,limit){
+  if(!entry || entry.uncompressedSize>limit)throw Error('模组元数据过大或缺失');
+  const chunks=[];
+  for await(const part of await zip.openReadStreamPromise(entry))chunks.push(part);
+  return Buffer.concat(chunks);
+}
+function modIdentities(body){
+  return body.split(/\[\[mods\]\]/i).slice(1).map(section=>{
+    const {slug:id,version}=resourceManifest(toml,'[[mods]]'+section);
+    return {id,version};
+  }).filter(mod=>mod.id);
+}
+async function inspectJar(file,size,libraries){
+  const handle=await fs.open(file,'r');
+  try{
+    const zip=await yauzl.fromRandomAccessReaderPromise(new MetadataReader(handle,size),size,{autoClose:false});
+    try{
+      if(zip.entryCount>65000)throw Error('模组目录过大');
+      let mods=[], descriptor=[];
+      const nested=new Map();
+      for await(const entry of zip.eachEntry()){
+        if(entry.fileName===toml)mods=modIdentities((await bytes(zip,entry,256*1024)).toString());
+        if(entry.fileName===jarjar)descriptor=JSON.parse((await bytes(zip,entry,256*1024)).toString()).jars;
+        if(entry.fileName.startsWith('META-INF/jarjar/')&&entry.fileName.endsWith('.jar'))nested.set(entry.fileName,entry);
+      }
+      const bundled=[];
+      for(const dep of descriptor){
+        const lib=libraries.find(l=>dep.identifier?.group===l.group&&dep.identifier?.artifact===l.artifact);
+        if(!lib)continue;
+        const version=dep.version?.artifactVersion;
+        // A competing coordinate already rules out the observed runtime.
+        if(version!==lib.version){bundled.push({id:lib.id,version});continue;}
+        const inner=await yauzl.fromBufferPromise(await bytes(zip,nested.get(dep.path),16*1024*1024),{autoClose:false});
+        try{
+          let confirmed=false;
+          for await(const entry of inner.eachEntry()){
+            if(entry.fileName!==toml)continue;
+            confirmed=modIdentities((await bytes(inner,entry,256*1024)).toString()).some(m=>m.id===lib.id&&m.version===version);
+            break;
+          }
+          bundled.push({id:lib.id,version:confirmed?version:null});
+        }finally{inner.close();}
+      }
+      return {mods,bundled};
+    }finally{zip.close();}
+  }finally{await handle.close();}
+}
+
+async function configured(base,mod){
+  if(!mod.config)return true;
+  for(const relative of [mod.config,mod.template].filter(Boolean)){
+    try{
+      const file=inside(base,relative);await noLinks(file);
+      const stat=await fs.stat(file);
+      if(!stat.isFile()||stat.size>256*1024)return false;
+      const values=[];
+      for(const raw of (await fs.readFile(file,'utf8')).split(/\r?\n/)){
+        const line=raw.replace(/[#;].*$/,'').trim();
+        if(!line)continue;
+        const split=line.indexOf('=');
+        if(split<1)return false;
+        if(line.slice(0,split).trim()===mod.key)values.push(line.slice(split+1).trim());
+      }
+      return values.length===0 ? mod.defaultValue : values.length===1 && values[0]==='true';
+    }catch(error){if(error.code!=='ENOENT')return false;}
+  }
+  return mod.defaultValue;
+}
+
+async function inventory(base,rules,data){
+  const dir=path.join(base,'mods');await noLinks(dir);
+  const files=(await fs.readdir(dir,{withFileTypes:true})).filter(e=>e.isFile()&&/\.jar$/i.test(e.name));
+  if(files.length>10000)return [];
+  const libraries=rules.map(rule=>rule.library).filter(Boolean);
+  const related=rules.flatMap(rule=>rule.relatedSources||[]);
+  const key=digest(JSON.stringify([inventoryVersion,libraries,related.map(s=>[s.id,s.version])]));
+  const cache=cachePath(data,dir,'metadata'),old=cache?await json(cache).catch(()=>null):null;
+  const next=Object.create(null),rows=[];
+  let changed=!old||old.key!==key||Object.keys(old.files||{}).length!==files.length;
+  await parallel(files,async entry=>{
+    const file=path.join(dir,entry.name),stat=await fs.lstat(file);
+    if(!stat.isFile())return;
+    const stamp=[stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
+    let row=old?.key===key && old.files?.[entry.name];
+    if(!row||row.stamp!==stamp){
+      changed=true;
+      row={stamp,...await inspectJar(file,stat.size,libraries)};
+      if(related.some(s=>row.mods.some(m=>m.id===s.id&&m.version===s.version)))
+        row.sha256=await hash(file,'sha256');
+    }
+    next[entry.name]=row;rows.push(row);
+  },6);
+  if(cache&&changed)await writeJSON(cache,{key,files:next}).catch(()=>{});
+  return rows;
+}
+
+export async function installedModRisks(settings,id,metadata,{data,rules=modRiskRules,onError}={}){
+  const target=instanceTarget(metadata),loader=loaderVersion(metadata,target.loader);
+  const relevant=rules.filter(r=>r.platform.minecraft===target.minecraft&&r.platform.loader===target.loader&&r.platform.loaderVersion===loader);
+  if(!relevant.length)return [];
+  try{
+    const instance=inside(settings.gameRoot,'versions/'+id);
+    const base=settings.instanceSettings?.[id]?.isolated===false?settings.gameRoot:instance;
+    await noLinks(instance);
+    if(!(await fs.stat(path.join(instance,id+'.json'))).isFile())return [];
+    const rows=await inventory(base,relevant,data),results=[];
+    for(const rule of relevant){
+      const lib=rule.library;
+      if(lib && rows.some(r=>r.mods.some(m=>m.id===lib.id)||r.bundled.some(m=>m.id===lib.id&&m.version!==lib.version)))continue;
+      const matches=[];
+      for(const mod of rule.mods){
+        const owners=rows.filter(r=>r.mods.some(m=>m.id===mod.id));
+        if(owners.length!==1||!owners[0].mods.some(m=>m.id===mod.id&&m.version===mod.version))continue;
+        if(lib&&!owners[0].bundled.some(m=>m.id===lib.id&&m.version===lib.version))continue;
+        if(await configured(base,mod))matches.push({mod,stamp:owners[0].stamp});
+      }
+      if(!matches.length)continue;
+      const matched=matches.map(({mod:{id,version}})=>({id,version}));
+      if(lib)matched.push({id:lib.id,version:lib.version});
+      const references=(rule.relatedSources||[]).filter(source=>{
+        const owners=rows.filter(r=>r.mods.some(m=>m.id===source.id));
+        return owners.length===1&&owners[0].sha256===source.sha256&&owners[0].mods.some(m=>m.id===source.id&&m.version===source.version);
+      }).map(source=>source.source);
+      results.push({id:rule.id,title:rule.title,detail:rule.detail,action:rule.action,matched,configPaths:matches.map(m=>m.mod.config).filter(Boolean),
+        evidence:[...rule.evidence,...matches.map(m=>m.mod.release).filter(Boolean),...references],fix:rule.fix,
+        fingerprint:digest(JSON.stringify([rule.id,rule.revision,matched,matches.map(m=>m.stamp)]))});
+    }
+    return results;
+  }catch(error){if(error.code!=='ENOENT')onError?.(error);return [];} // An advisory must never prevent launching.
+}
+
+export async function confirmModRisks(data,instance,risks,ask){
+  const file=cachePath(data,instance,'ack');
+  const current=risks.map(r=>r.fingerprint).sort().join('.');
+  const previous=await json(file).catch(()=>null);
+  if(previous?.accepted===current||(!current&&!previous))return true;
+  if(current&&!await ask(risks))return false;
+  await writeJSON(file,{accepted:current}).catch(()=>{});
+  return true;
+}

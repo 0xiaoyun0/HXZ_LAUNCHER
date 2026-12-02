@@ -8,7 +8,7 @@ import {listInstanceFiles,instanceFilePaths,resolveEntry} from './instance-files
 const types={mod:'mods',resourcepack:'resources',shader:'shaders'};
 const validDigest=value=>/^[a-f0-9]{128}$/.test(value);
 const text=value=>typeof value==='string'?value.trim().slice(0,200):'';
-function manifest(name,body){
+export function resourceManifest(name,body){
   if(name.endsWith('.toml')){
     const first=body.split(/\[\[mods\]\]/i)[1]?.split(/\n\s*\[/)[0]||'';
     const field=k=>text(new RegExp('^\\s*'+k+'\\s*=\\s*["\']([^"\']+)','m').exec(first)?.[1]);
@@ -32,7 +32,7 @@ export function embeddedResource(file,kind){
       zip.openReadStream(entry,async(err,stream)=>{
         if(err)return finish({});
         try{const parts=[];for await(const part of stream)parts.push(part);
-          const info=manifest(entry.fileName,Buffer.concat(parts).toString('utf8'));
+          const info=resourceManifest(entry.fileName,Buffer.concat(parts).toString('utf8'));
           if(info.title||info.slug)return finish(info);
         }catch{}
         if(!done)zip.readEntry();
@@ -66,7 +66,7 @@ export function createResourceInventory(data,lookup){
         if(item.folder){
           const pack=path.join(file,'pack.mcmeta');await noLinks(pack);
           const info=await fs.stat(pack).catch(()=>null);
-          if(info?.isFile()&&info.size<=128*1024)Object.assign(item,manifest('pack.mcmeta',await fs.readFile(pack,'utf8')));
+          if(info?.isFile()&&info.size<=128*1024)Object.assign(item,resourceManifest('pack.mcmeta',await fs.readFile(pack,'utf8')));
           return;
         }
         const key=[file,stat.size,stat.ctimeMs,stat.mtimeMs].join('|');

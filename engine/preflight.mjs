@@ -7,10 +7,11 @@ import {javaRequirement,selectJavaCandidate} from '../packages/engine/core/java-
 import {runtimeHome} from '../packages/engine/core/game-storage.mjs';
 import {systemArchitecture} from '../packages/engine/core/platform.mjs';
 import {inside} from '../packages/engine/core/io.mjs';
+import {installedModRisks} from '../packages/engine/core/mod-risks.mjs';
 
 const runtime={readVersion,findJava,inspectJava,architecture:systemArchitecture};
 const isFile=async file=>fs.stat(file).then(s=>s.isFile()&&s.size>0,()=>false);
-export async function preflight(snapshot,id,{roots=[],tools=runtime}={}){
+export async function preflight(snapshot,id,{roots=[],tools=runtime,data}={}){
  const game=snapshot.instances.find(v=>v.id===id);if(!game)throw Error('这个实例已移走，请回游戏库重新选择');
  const settings=snapshot.settings,root=settings.gameRoot,checks=[];
  const add=(id,title,status,detail,action)=>checks.push({id,title,status,detail,action});
@@ -45,5 +46,9 @@ export async function preflight(snapshot,id,{roots=[],tools=runtime}={}){
  const requested=requestedHeap(settings,override,total,os.freemem()/1048576),limit=javaHeapLimit(requested,total,tools.architecture());
  const source=mode==='manual'?'实例单独设置':mode==='auto'||settings.memoryMode!=='manual'?'自动分配':'跟随全局设置';
  add('memory','游戏内存',limit<requested?'info':'ok',source+' · 预计最大堆 '+limit+' MB'+(limit<requested?'（已按 Java 架构和物理内存限制调整）':''),'memory');
- return {instance:id,name:game.name||id,checks,checkedAt:Date.now()};
+ let scanIncomplete=false;
+ const risks=metadata?await installedModRisks(settings,id,metadata,{data,onError:()=>{scanIncomplete=true;}}):[];
+ if(scanIncomplete)add('mod-risk-scan','模组兼容检查','unknown','部分模组文件无法读取。文件下载或更新完成后，可以重新检查。');
+ for(const risk of risks)add('mod-risk-'+risk.id,risk.title,'warning',risk.detail,'mod-risk');
+ return {instance:id,name:game.name||id,checks,risks,checkedAt:Date.now()};
 }
