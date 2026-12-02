@@ -117,5 +117,5 @@ try{
   await browser?.close().catch(()=>{});
   if(previous&&previous.exitCode===null){const done=once(previous,'exit');previous.kill();await done;}
   if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}
-  if(path.dirname(temp)===os.tmpdir()&&path.basename(temp).startsWith('hxz-092-handoff-'))await fs.rm(temp,{recursive:true,force:true,maxRetries:10,retryDelay:350});
+  if(path.dirname(temp)===path.resolve(os.tmpdir())&&path.basename(temp).startsWith('hxz-092-handoff-'))await fs.rm(temp,{recursive:true,force:true,maxRetries:10,retryDelay:350});
 }

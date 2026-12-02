@@ -137,5 +137,5 @@ try{
 } finally {
   await close();
   if(attachments)await new Promise(resolve=>attachments.close(resolve));
-  if(path.dirname(tmp)===os.tmpdir()&&path.basename(tmp).startsWith('hxz-installed-'))await fs.rm(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:400});
+  if(path.dirname(tmp)===path.resolve(os.tmpdir())&&path.basename(tmp).startsWith('hxz-installed-'))await fs.rm(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:400});
 }

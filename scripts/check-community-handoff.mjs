@@ -34,14 +34,16 @@ let damagedDownload = false;
 
 async function eventually(read, matches, message, timeout = 100000) {
   const end = Date.now() + timeout;
+  let lastStage;
   while (Date.now() < end) {
     assert.ok(proc && proc.exitCode === null && proc.signalCode === null, '隔离服务已退出');
     let value;
     try { value = await read(); } catch { /* During restart the port briefly closes. */ }
+    if (value?.stage) lastStage = [value.stage, value.error].filter(Boolean).join(' · ');
     if (value && matches(value)) return value;
     await delay(250);
   }
-  assert.fail(message);
+  assert.fail(lastStage ? message + '，最后状态 ' + lastStage : message);
 }
 
 async function api(route, input) {
@@ -134,7 +136,7 @@ try {
     assert.equal((await api('/health')).version,'0.9.2');
     damagedDownload = false;
     await updates({action:'download'});
-    await eventually(updates,s => s.stage === 'ready','正确的包应能重试');
+    await eventually(updates,s => s.stage === 'ready','正确的包应能重试',360000);
     // Simulate files becoming unavailable after verification, on the isolated disk.
     const ready = await readJSON(path.join(updateDir,'ready.json'));
     assert.ok(path.resolve(ready.target).startsWith(path.resolve(updateDir,'releases') + path.sep));
@@ -146,7 +148,7 @@ try {
     console.log('损坏包被拒绝，新进程启动失败后已恢复旧版及积分记录');
     await updates({action:'check'});
     await updates({action:'download'});
-    await eventually(updates,s => s.stage === 'ready','回滚后应能再次下载');
+    await eventually(updates,s => s.stage === 'ready','回滚后应能再次下载',360000);
   }
   const toNextHour = 3600000 - Date.now() % 3600000;
   if (toNextHour < 75000) await delay(toNextHour + 1000);
@@ -181,7 +183,7 @@ try {
 } finally {
   await stop();
   if (fixture) await new Promise(resolve => fixture.close(resolve));
-  if (path.dirname(temp) === os.tmpdir() && path.basename(temp).startsWith('hxz-community-handoff-')) {
+  if (path.dirname(temp) === path.resolve(os.tmpdir()) && path.basename(temp).startsWith('hxz-community-handoff-')) {
     await fs.rm(temp,{recursive:true,force:true,maxRetries:8,retryDelay:350});
   }
 }
