@@ -2,7 +2,7 @@ import './native-bridge';
 import {DEFAULT_SERVERS} from '../../../server/shared/server-presets.mjs';
 import {playerError} from '../../../packages/engine/core/player-errors.mjs';
 import {requestFailureMessage} from '../../../packages/community/request-errors.mjs';
-import {newTaskProgress,updateTaskProgress} from '../../../packages/engine/core/task-progress.mjs';
+import {applyTaskCrash,newTaskProgress,updateTaskProgress} from '../../../packages/engine/core/task-progress.mjs';
 import {proxy,subscribe} from 'valtio';
 import {normalizeCardLayouts,normalizeCardStyle} from '../../../packages/engine/core/card-layout.mjs';
 declare global {interface Window {launcher?:{platform?:'android'|'desktop';invoke:(action:string,input?:any)=>Promise<any>;subscribe:(fn:(event:any)=>void)=>()=>void;filePath:(file:File)=>string}}}
@@ -103,6 +103,6 @@ window.launcher?.subscribe(e=>{
  if(e.type==='decision')ui.decision=e;
  if(e.type==='decision-close')ui.decision=null;
  if(e.type==='shortcut-conflict')notify(e.errors.join('；'),true);
- if(e.type==='game-crash'){ui.crash=e.report;ui.dialog='crash';}
- if(e.type==='task'){updateTaskProgress(task,e);if(e.hxzre?.state==='enabled')notify('HXZRE 已启用，上传前向纠错补偿已接管连接');else if(e.hxzre?.state==='fallback')notify('HXZRE 未启用，已回退原始连接');if(e.running!=null)state.running=e.running;if(e.error||e.failure)reportFailure(e.error||e.failure,ui.launchUpdateOnly?'install.update':'game.launch');if(e.busy===false){ui.launchOrigin=null;void reload().catch(()=>{});}}
+ if(e.type==='game-crash'){if(applyTaskCrash(task,e.report))ui.tasks=false;ui.crash=e.report;ui.issue=e.report.issue;ui.dialog='crash';}
+ if(e.type==='task'){updateTaskProgress(task,e);if(e.hxzre?.state==='enabled')notify('HXZRE 已启用，上传前向纠错补偿已接管连接');else if(e.hxzre?.state==='fallback')notify('HXZRE 未启用，已回退原始连接');if(e.running!=null)state.running=e.running;if(!e.exitSession&&(e.error||e.failure))reportFailure(e.error||e.failure,ui.launchUpdateOnly?'install.update':'game.launch');if(e.busy===false){ui.launchOrigin=null;void reload().catch(()=>{});}}
 });

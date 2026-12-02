@@ -885,30 +885,22 @@ export async function createServices({
         offlineSession?.close();offlineSession=null;
         session.finish();
         void fecEdge?.stop();
-        if(!task)phase({
+        const crashed=!spawnFailed&&!stopped&&(code!==0||!!exitSignal);
+        if(!task&&!spawnFailed)phase({
           phase: stopped ? "游戏已停止" : code === 0 ? "游戏已结束" : "游戏进程已退出",
           busy: false,
           running: sessions.size>0,
-          failed: !stopped && code != null && code !== 0,
-          failure:
-            !stopped && code != null && code !== 0
-              ? "游戏退出码 " + code + "，请查看最后的错误日志"
-              : "",
+          failed: crashed,
+          failure: crashed ? "游戏进程异常退出（" + (code==null?"信号 "+exitSignal:"退出码 "+code) + "）" : "",
+          exitSession: crashed ? session.key : null,
           exitCode: code
         });
         log("游戏退出代码: " + code + " · 信号: " + (exitSignal||"无"));
-        if(!session.stopped && (code!==0 || exitSignal)) void crashReport({cwd:command.cwd,id,started:gameStarted,code,signal:exitSignal,logs:gameLogs,secrets:[...secrets],java:command.command}).then(report=>{lastCrash=report;emit({type:"game-crash",report});void errorReporter.capture({category:"game-crash",message:"游戏异常退出 "+code,detail:diagnosticText(report),context:{instance:id,java:command.command}}).catch(()=>{});}).catch(error=>log("诊断报告读取失败: "+error.message));
-        if (code != null && code >>> 0 === 0xc0000005) {
-          const message =
-            "Java 本机运行库异常退出 (0xC0000005)。请在设置中切换同版本的其他 Java（例如 Zulu / Temurin），并查看游戏崩溃日志。";
-          log(message);
-          if(!task)phase({
-            phase: "Java 运行库异常退出",
-            busy: false,
-            running: sessions.size>0,
-            error: message
-          });
-        }
+        if(crashed) void crashReport({cwd:command.cwd,id,started:gameStarted,sessionKey:session.key,code,signal:exitSignal,logs:gameLogs,secrets:[...secrets],java:command.command,version}).then(report=>{
+          lastCrash=report;
+          emit({type:"game-crash",report});
+          void errorReporter.capture({category:"game-crash",message:report.issue.title,detail:diagnosticText(report),context:{instance:id,java:command.command}}).catch(()=>{});
+        }).catch(error=>log("诊断报告读取失败: "+error.message));
       });
       phase({ phase: "游戏运行中", busy: false, running: true });
       return { ok: true };

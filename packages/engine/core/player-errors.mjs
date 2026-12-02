@@ -30,6 +30,8 @@ const catalogue = {
   javaAgent: ['Java 未能加载启动代理', '在实例的「启动前检查」核对 Java 路径和版本后重试。如果仍然失败，把诊断摘要交给启动器维护者。', 'preflight', 'admin-if-repeated'],
   gameFiles: ['实例缺少启动文件', '在游戏库打开这个实例的「启动前检查」，按缺失项修复；导入的整合包可以从原包重新导入。', 'preflight', 'player'],
   mod: ['模组或依赖与实例版本不匹配', '在实例文件中核对近期变更的模组、依赖和加载器版本。如果无法判断冲突项，可以使用 AI 辅助排查。', 'preflight', 'ai'],
+  renderScreen: ['游戏绘制界面时崩溃', '查看下方异常类型和出错界面。如果重复出现，可把诊断报告和打开该界面的步骤交给整合包维护者。', 'preflight', 'ai'],
+  nativeCrash: ['Java 本机运行库发生访问冲突', '在实例配置里尝试同一主版本的其他 Java。如果再次崩溃，请将 JVM 崩溃报告交给维护者。', 'java', 'ai'],
   crash: ['游戏进程异常退出', '重新打开启动前检查。如果问题能重复出现，记录退出前最后一个操作，可以用 AI 辅助排查或交给整合包维护者。', 'preflight', 'ai'],
   musicFile: ['播放器无法读取这首歌', '本地曲目请重新选择原音频文件；在线曲目请刷新歌单后重试。', 'retry', 'player'],
   remote: ['远端服务暂时不可用', '稍后再试。若多名玩家持续遇到相同提示，请联系该服务的管理员。', 'retry', 'admin-if-repeated'],
@@ -60,9 +62,26 @@ function build(code, area) {
     ? catalogue[code] : [...contexts[area], 'retry', 'ai'];
   return {code, area, title, message, action, owner};
 }
+// Only pass the exception chain or JVM startup failure here, never an entire log.
+export function gameCrashIssue(cause = '', exitCode) {
+  const signatures = [
+    [/OutOfMemoryError|java heap space/i, 'outOfHeap'],
+    [/could not reserve|invalid (?:maximum|initial) heap|Native memory allocation/i, 'heap'],
+    [/AddToSystemClassLoaderSearch|processing of -javaagent failed|Agent_OnLoad|Error opening zip file or JAR manifest missing/i, 'javaAgent'],
+    [/UnsupportedClassVersion|class file version/i, 'java'],
+    [/mod resolution|incompatible mod|missing.*dependenc|mod ?loading(?:exception)?|mixin(?:apply|transformer)error/i, 'mod'],
+    [/Could not find or load main class/i, 'gameFiles'],
+    [/(?:Description:|ReportedException:)\s*Rendering (?:screen|overlay)/i, 'renderScreen'],
+    [/\b(?:UnknownHostException|ConnectException|SocketTimeoutException|SSLHandshakeException|ReadTimeoutException)\b/, 'network']
+  ];
+  const exception = cause.replace(/^Screen name:.*$/gm, '');
+  const match = signatures.find(([pattern]) => pattern.test(exception));
+  return build(match?.[1] || ((Number(exitCode) >>> 0) === 0xc0000005 ? 'nativeCrash' : 'crash'), 'game');
+}
 export function playerError(value, operation = '') {
   const area = scope(operation || value?.operation);
   const raw = [value?.message ?? value, value?.cause?.message, value?.code, value?.status].filter(Boolean).join(' ').slice(0,16000);
+  if (operation === 'game.crash') return gameCrashIssue(raw);
   const has = pattern => pattern.test(raw);
   const skin = ['skin','account'].includes(area) || has(/皮肤站|yggdrasil|authserver/i);
   const download = ['install','pack'].includes(area) || has(/下载|HXZUP|镜像/);
@@ -94,7 +113,7 @@ export function playerError(value, operation = '') {
   else if (has(/404|找不到下载/)) code = download ? 'missingRemote' : undefined;
   else if (has(/\b5\d\d\b|service unavailable|服务暂时不|暂时不可用|暂时无法提供/i)) code = skin ? 'skinService' : area==='community' ? 'service' : 'remote';
   else if (has(/fetch failed|failed to fetch|network|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket|unknownhost|(?:^|[^a-z])(?:TLS|SSL)|timeout|超时|低速|无法连接|连接.*中断|断开|下载失败|HXZUP_OFFLINE/i)) code = skin ? 'skinNetwork' : download ? 'download' : 'network';
-  else if (has(/进程.*退出|游戏.*崩溃|游戏未正常退出|exit code/i)) code = 'crash';
+  else if (has(/进程.*退出|游戏.*崩溃|游戏未正常退出|游戏退出码|exit code/i)) code = 'crash';
   else if (operation==='interface.page') code = 'page';
   return build(code || 'unknown', area);
 }

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {gameCrashIssue} from './player-errors.mjs';
 export function errorEvidence(text){
  const lines=text.split(/\r?\n/);
  // Keep exception context, not a tail of every line containing the word "error".
@@ -22,11 +23,67 @@ export function crashHints(text,code){const hints=[];for(const [pattern,message]
  [/Connection timed out|ETIMEDOUT|ReadTimeoutException/i,'连接或读取超时：可能是线路、网络拥塞或服务端无响应；尝试备用入口，并向管理员提供发生时间和目标地址。'],
  [/Outdated client|Outdated server|Incompatible client|mismatched mod|Failed to synchronize registry|Registry remapping failed/i,'客户端与服务器版本或模组注册表不一致：校验并更新同一服务器整合包，向管理员确认服务端版本。'],
  [/OutOfMemoryError|Could not reserve enough space|Native memory allocation/i,'内存分配失败：关闭后台程序，调整实例内存；32位Java通常只能使用约1–1.5GB。'],[/UnsupportedClassVersionError|class file version|requires Java/i,'Java版本不匹配：在实例配置中自动匹配该游戏要求的Java，或选择对应主版本。'],[/Mixin.*(?:failed|error)|ModLoadingException|Missing.*depend|Incompatible.*mod/i,'模组或依赖可能不兼容：检查证据中的模组名称与必需依赖，保留备份后逐项排查。'],[/GLFW|OpenGL|Pixel format|graphics driver/i,'图形初始化失败：更新显卡驱动，检查游戏版本对OpenGL的要求。'],[/Invalid session|AuthenticationException|Failed to verify username/i,'账号认证失败：重新登录皮肤站账号并选择角色；离线模式不能进入要求在线认证的服务器。']])if(pattern.test(text))hints.push(message);if((Number(code)>>>0)===0xc0000005)hints.push('Java或本机库发生访问冲突：检查JVM崩溃报告，尝试同版本其他发行版Java与显卡驱动。');if(!hints.length)hints.push('日志不足以确认原因。请把本次错误证据和诊断报告提交反馈；服务器内部故障需管理员结合服务端日志确认。');return hints;}
-async function tail(file,limit=256*1024){const stat=await fs.lstat(file);if(!stat.isFile()||stat.isSymbolicLink())throw Error('非普通日志文件');const h=await fs.open(file,'r');try{const buffer=Buffer.alloc(Math.min(stat.size,limit));await h.read(buffer,0,buffer.length,Math.max(0,stat.size-buffer.length));return buffer.toString('utf8');}finally{await h.close();}}
-export async function crashReport({cwd,id,started,code,signal,logs,secrets,java}){
- const files=[];let text=logs.join('\n');
- for(const directory of [cwd,path.join(cwd,'crash-reports'),path.join(cwd,'logs')]){try{const stat=await fs.lstat(directory);if(!stat.isDirectory()||stat.isSymbolicLink())continue;for(const entry of await fs.readdir(directory)){if(!/^(?:crash-.*\.txt|hs_err_pid\d+\.log|latest\.log|debug\.log)$/.test(entry))continue;const file=path.join(directory,entry),info=await fs.lstat(file);if(info.isFile()&&!info.isSymbolicLink()&&info.mtimeMs>=started-3000)files.push({file,mtime:info.mtimeMs});}}catch{}}
- files.sort((a,b)=>b.mtime-a.mtime);const reports=[];for(const item of files.slice(0,5)){try{const content=redactDiagnostic(await tail(item.file),secrets);reports.push({path:item.file,content});text+='\n'+content;}catch{}}
- const safe=redactDiagnostic(text,secrets),evidence=errorEvidence(safe);return {id,code,signal:signal||'',cwd,java,created:Date.now(),hints:crashHints(evidence||safe,code),reports,log:redactDiagnostic(logs.join('\n'),secrets),summary:evidence};
+// Minecraft puts the actual exception before its system and installed-mod inventory.
+function minecraftCause(text, dedicated) {
+ const marker = text.lastIndexOf('---- Minecraft Crash Report ----');
+ if (!dedicated && marker < 0) return '';
+ const lines = (marker >= 0 ? text.slice(marker) : text).split(/\r?\n/);
+ const start = lines.findIndex(line => /^Description:\s*\S/.test(line));
+ if (start < 0) return '';
+ const evidence = [lines[start].slice(0, 400)];
+ for (const line of lines.slice(start + 1, start + 160)) {
+  if (/^(?:-- |A detailed walkthrough|_{3,}|-{6,})/.test(line)) break;
+  if (/^(?:Caused by:|(?:[\w$]+\.)+[\w$]+(?:Exception|Error)\b)/.test(line))
+   evidence.push(line.slice(0, 500));
+ }
+ const screen = lines.find(line => /^\s*Screen name:\s*[\w.$]+\s*$/.test(line));
+ if (screen) evidence.push(screen.trim().slice(0, 220));
+ return evidence.join('\n');
 }
-export function diagnosticText(report){return ['HXZ Launcher 0.5.2 · 游戏异常诊断','实例: '+report.id,'退出码: '+report.code+' · 信号: '+report.signal,'Java: '+report.java,'提示（推测，不代表确定原因）:',...report.hints,'','启动器日志:',report.log,...report.reports.flatMap(r=>['','报告: '+path.basename(r.path),r.content])].join('\n');}
+
+function processCause(text) {
+ let fatal = [], jvm = '', inFatal = false;
+ const explicitJvm = /^(?:Error occurred during initialization of VM|(?:Error:\s*)?(?:could not reserve|invalid (?:maximum|initial) heap|Could not find or load main class|Error opening zip file or JAR manifest missing)|FATAL ERROR in native method:|agent library failed Agent_OnLoad|Unexpected error .*AddToSystemClassLoaderSearch)/i;
+ for (const raw of text.split(/\r?\n/)) {
+  const line = raw.trim();
+  if (explicitJvm.test(line) && jvm.length < 2000) jvm += line.slice(0, 500) + '\n';
+  if (/Exception in thread "(?:main|Render thread|Server thread|Client thread)"|(?:\/FATAL\]|\[FATAL\]|level="FATAL")/i.test(line)) {
+   fatal = [line.slice(0, 600)]; inFatal = true;
+  } else if (inFatal && /^(?:Caused by:|(?:[\w$]+\.)+[\w$]+(?:Exception|Error)\b)/.test(line)) {
+   if (fatal.length < 16) fatal.push(line.slice(0, 500));
+  } else if (/\/(?:WARN|INFO|ERROR|DEBUG)\]|\[(?:WARN|INFO|ERROR|DEBUG)\]|level="(?:WARN|INFO|ERROR|DEBUG)"/i.test(line)) {
+   inFatal = false;
+  }
+ }
+ return jvm.trim() || fatal.join('\n');
+}
+async function readLog(file, fromStart) {
+ const stat = await fs.lstat(file);
+ if (!stat.isFile() || stat.isSymbolicLink()) throw Error('非普通日志文件');
+ const handle = await fs.open(file, 'r');
+ try {
+  const buffer = Buffer.alloc(Math.min(stat.size, 256*1024));
+  const {bytesRead} = await handle.read(buffer, 0, buffer.length, fromStart ? 0 : Math.max(0, stat.size-buffer.length));
+  return buffer.toString('utf8', 0, bytesRead);
+ } finally { await handle.close(); }
+}
+export async function crashReport({cwd,id,started,code,signal,logs,secrets,java,sessionKey,version}){
+ const files=[];
+ for(const directory of [cwd,path.join(cwd,'crash-reports'),path.join(cwd,'logs')]){try{const stat=await fs.lstat(directory);if(!stat.isDirectory()||stat.isSymbolicLink())continue;for(const entry of await fs.readdir(directory)){if(!/^(?:crash-.*\.txt|hs_err_pid\d+\.log|latest\.log|debug\.log)$/.test(entry))continue;const file=path.join(directory,entry),info=await fs.lstat(file);if(info.isFile()&&!info.isSymbolicLink()&&info.mtimeMs>=started-3000)files.push({file,mtime:info.mtimeMs});}}catch{}}
+ files.sort((a,b)=>b.mtime-a.mtime);
+ const reports=[];
+ for(const item of files.slice(0,5)){
+  try{
+   const content=redactDiagnostic(await readLog(item.file,/^(?:crash-|hs_err_)/.test(path.basename(item.file))),secrets);
+   reports.push({path:item.file,content});
+  }catch{}
+ }
+ const log=redactDiagnostic(logs.join('\n'),secrets);
+ const primary=reports.filter(r=>path.basename(r.path).startsWith('crash-'));
+ const streams=[log,...reports.filter(r=>!primary.includes(r)).map(r=>r.content)];
+ const summary=primary.map(r=>minecraftCause(r.content,true)).find(Boolean)
+   ||streams.map(text=>minecraftCause(text,false)).find(Boolean)
+   ||streams.map(processCause).find(Boolean)||'';
+ return {id,code,sessionKey,signal:signal||'',version,cwd,java,created:Date.now(),issue:gameCrashIssue(summary,code),hints:crashHints(summary,code),reports,log,summary};
+}
+export function diagnosticText(report){return [['HXZ Launcher',report.version,'· 游戏异常诊断'].filter(Boolean).join(' '),'实例: '+report.id,'退出码: '+report.code+' · 信号: '+report.signal,'Java: '+report.java,report.issue?.title,report.summary,'提示（推测，不代表确定原因）:',...report.hints,'','启动器日志:',report.log,...report.reports.flatMap(r=>['','报告: '+path.basename(r.path),r.content])].join('\n');}

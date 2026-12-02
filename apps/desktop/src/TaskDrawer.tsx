@@ -35,7 +35,7 @@ function TaskContents({query,setQuery,errors,setErrors}:{query:string;setQuery:(
    const lines=t.logs.filter((line:string)=>line.toLowerCase().includes(needle)&&(!errors||/error|exception|failed|失败|错误|异常/i.test(line)));
    return {count:lines.length,text:lines.join('\n')};
  },[t.logs,needle,errors]);
- const percent=progressPercent(t),idle=Math.max(0,now-t.changed),speed=t.busy&&now-t.sampled<4000?t.speed:0,issue=playerError(t.failure,u.launchUpdateOnly?'install.update':'game.launch');
+ const percent=progressPercent(t),idle=Math.max(0,now-t.changed),speed=t.busy&&now-t.sampled<4000?t.speed:0,issue=t.crashIssue||playerError(t.failure,u.launchUpdateOnly?'install.update':'game.launch');
  const files=t.activeFiles.filter(matches);
  const gameStarted=!t.busy&&!t.failed&&!t.cancelled&&t.phase==='游戏运行中';
  const stage=t.busy?'当前步骤':t.cancelled?'任务已取消':t.failed?issue.title:gameStarted?'游戏启动完成':t.started?'任务已完成':'等待任务';
@@ -49,7 +49,7 @@ function TaskContents({query,setQuery,errors,setErrors}:{query:string;setQuery:(
  return <>
   <header><div><span className="eyebrow">任务中心</span><Dialog.Title>安装进度与日志</Dialog.Title></div><IconButton icon={X} label="收起任务" onClick={()=>ui.tasks=false}/></header>
   <div className="task-scroll">
-   {t.failure&&<section className="task-issue" role="status"><AlertCircle size={22}/><IssueHelp issue={issue} details={t.failure}>{!t.busy&&(jobs.length===1||u.launchTarget)&&<Button tone="solid" onClick={resume}>继续安装 / 启动</Button>}{issue.action==='source'&&!t.busy&&<Button onClick={async()=>{await saveSettings({downloadMode:settings.downloadMode==='official'?'domestic':'official'});await resume();}}>切换为{settings.downloadMode==='official'?'镜像':'官方'}源{(jobs.length===1||u.launchTarget)?'并继续':''}</Button>}</IssueHelp></section>}
+   {t.failure&&<section className="task-issue" role="status"><AlertCircle size={22}/><IssueHelp issue={issue} details={[t.failure,t.crashSummary].filter(Boolean).join('\n')}>{!t.busy&&(jobs.length===1||u.launchTarget)&&<Button tone="solid" onClick={resume}>继续安装 / 启动</Button>}{issue.action==='source'&&!t.busy&&<Button onClick={async()=>{await saveSettings({downloadMode:settings.downloadMode==='official'?'domestic':'official'});await resume();}}>切换为{settings.downloadMode==='official'?'镜像':'官方'}源{(jobs.length===1||u.launchTarget)?'并继续':''}</Button>}</IssueHelp></section>}
    {hxzreCopy&&<section className={'task-runtime-badge '+(hxzre?.state==='enabled'?'active':'fallback')} role="status">{hxzre?.state==='enabled'?<ShieldCheck size={21}/>:<WifiOff size={21}/>}<div><strong>{hxzreCopy[0]}</strong><small>{hxzreCopy[1]}</small></div></section>}
    <section className="task-live-card"><div className="task-stage-heading"><span>{stage}</span>{(percent!==null||t.busy)&&<b>{percent!==null?`${percent.toFixed(2)}%`:'处理中'}</b>}</div><h3 className="task-phase-swap" key={phase}>{phase}</h3>
     {(t.busy||percent!==null)&&<TransferMeter label="当前步骤进度" value={percent!==null?t.completed:undefined} max={t.total||1} running={t.busy}/>}
