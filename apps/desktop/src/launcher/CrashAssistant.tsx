@@ -2,16 +2,16 @@ import {useEffect,useRef,useState} from 'react';
 import {invoke,state,ui} from '../model';
 import {AssistantEntry} from './Assistant';
 import {AssistantRepairs} from './AssistantRepairs';
-import {ModWorkbenchEntry} from './ModWorkbench';
+import {ModWorkbenchEntry,type ModAssistantPlan} from './ModWorkbench';
 
 type Crash={id:string;created:number};
-type Permissions={hasKey:boolean;permissions?:{autoCrash?:boolean;repairs?:boolean;manageMods?:boolean;clientPatches?:boolean}};
+type Permissions={hasKey:boolean;permissions?:{autoCrash?:boolean;repairs?:boolean;manageMods?:boolean;clientPatches?:boolean;sourceTrials?:boolean}};
 type Usage={input?:number;output?:number;calls:number};
-type Result={status:'done';answer:string;usage?:Usage;reads?:{label:string}[]}|{status:'skipped';reason:string};
+type Result={status:'done';answer:string;actions?:ModAssistantPlan['actions'];usage?:Usage;reads?:{label:string}[]}|{status:'skipped';reason:string};
 type Failure={reason:string};
 type Dependency={modId:string;dependencyId:string;relation:string;installedVersion?:string|null};
 type Risk={id:string;kind:string;dependencyId?:string;matched?:{id:string}[]};
-type Suggestion={answer:string;usage?:Usage;sources:string[];related:string[];other:boolean};
+type Suggestion={answer:string;actions?:ModAssistantPlan['actions'];usage?:Usage;sources:string[];related:string[];other:boolean};
 type Attempt={result:Promise<Suggestion|Failure>;pending:boolean;cancelled:boolean;deferred:boolean;readers:number};
 type Phase='checking'|'manual'|'asking'|'ready'|'deferred'|'review'|'adopted';
 
@@ -40,7 +40,7 @@ function requestOnce(key:string,crash:Crash,mayRepair:boolean,dependencies:reado
         other=inspection.risks.length>related.length;
       }
     }
-    return {answer:result.answer,usage:result.usage,sources:[...new Set(result.reads?.map(row=>row.label))],related,other};
+    return {answer:result.answer,actions:result.actions?.filter(action=>action.kind==='sourcePatch'),usage:result.usage,sources:[...new Set(result.reads?.map(row=>row.label))],related,other};
   })().catch((error:Error)=>({reason:error.message||'自动分析未能完成，可手动重试。'})).finally(()=>{attempt.pending=false;});
   return attempt;
 }
@@ -78,7 +78,7 @@ export function CrashAssistant({id,created,dependencies=[],onWriting}:{id:string
         try{permission=await invoke<Permissions>('assistant.status');}catch(e){if(alive)setReason((e as Error).message);}
       }
       if(!alive)return;
-      setCanPlan(!!(permission?.hasKey&&(permission.permissions?.manageMods||permission.permissions?.clientPatches)));
+      setCanPlan(!!(permission?.hasKey&&(permission.permissions?.manageMods||permission.permissions?.clientPatches||permission.permissions?.sourceTrials)));
       if(!permission?.hasKey||!permission.permissions?.autoCrash)setPhase('manual');
       else start();
     }
@@ -92,7 +92,8 @@ export function CrashAssistant({id,created,dependencies=[],onWriting}:{id:string
     };
   },[id,created]);
   const planEntry=canPlan&&<ModWorkbenchEntry id={id} name={state.instances.find((game:any)=>game.id===id)?.name||id}
-    root={state.settings.gameRoot} fromCrash onChanged={()=>setChanged(true)}/>;
+    root={state.settings.gameRoot} fromCrash label={suggestion?.actions?.length?'查看修复源码':'为这次崩溃拟定修复'}
+    initialPlan={suggestion?.actions?.length?{answer:suggestion.answer,actions:suggestion.actions,usage:suggestion.usage}:undefined} onChanged={()=>setChanged(true)}/>;
   if(phase==='checking')return null;
   if(phase==='manual')return <div className="assistant-actions">{reason&&<p role="status" className="assistant-note">{reason}</p>}
     <AssistantEntry mode="crash" id={id} created={created}/>{planEntry}</div>;
@@ -110,7 +111,7 @@ export function CrashAssistant({id,created,dependencies=[],onWriting}:{id:string
       {suggestion.usage&&<p className="assistant-note">模型请求 {suggestion.usage.calls} 次{typeof suggestion.usage.input==='number'&&' · 输入 '+suggestion.usage.input+' token'}{typeof suggestion.usage.output==='number'&&' · 输出 '+suggestion.usage.output+' token'}</p>}
       {suggestion.other&&<p className="assistant-note">实例复检另有模组问题，与这次崩溃的关联尚未确认。可在启动前检查中单独查看。</p>}
       {phase==='ready'&&<div className="assistant-actions"><button type="button" className="launch-primary" onClick={()=>setPhase(suggestion.related.length?'review':'adopted')}>
-        {suggestion.related.length?'同意并查看修复选项':'采纳建议'}</button><button type="button" className="small-action" onClick={defer}>暂不处理</button></div>}
+        {suggestion.related.length?'同意并查看修复选项':'采纳建议'}</button>{planEntry}<button type="button" className="small-action" onClick={defer}>暂不处理</button></div>}
       {phase==='adopted'&&<div className="assistant-actions"><p role="status">已采纳。可按上面的步骤手动排查。</p>{planEntry}</div>}
       {phase==='review'&&<div className="assistant-flow" style={{justifySelf:'stretch'}}><AssistantRepairs target={{id}} riskIds={suggestion.related} initialReview onWriting={onWriting} onChanged={()=>setChanged(true)}
         manage={()=>{ui.instance=id;ui.dialog='mods';}}/>{changed&&<p role="status">实例文件已有更改。再次启动可验证修复结果。</p>}</div>}

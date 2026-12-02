@@ -47,3 +47,9 @@
 .mod-work-actions button{max-inline-size:100%;overflow-wrap:anywhere;white-space:normal;text-align:start}
 .mod-work-actions button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-text)}
 .mod-workbench fieldset small,.mod-workbench fieldset code{overflow-wrap:anywhere}
+.assistant-trial{display:grid;gap:.75rem;padding:var(--card-inset,1rem);border:1px solid var(--line);border-radius:var(--card-radius,.6rem);min-inline-size:0}
+.assistant-trial-steps{list-style:none;padding:0;margin:0;display:grid;gap:.4rem}
+.assistant-trial-steps li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem .7rem;align-items:baseline;padding:.55rem .75rem;border-inline-start:2px solid var(--line);overflow-wrap:anywhere}
+.assistant-trial-steps li[data-status=running],.assistant-trial-steps li[data-status=passed]{border-color:var(--accent)}
+.assistant-trial-steps li>small{grid-column:1/-1;color:var(--muted)}
+.assistant-trial-steps li>span{font-size:.87em}

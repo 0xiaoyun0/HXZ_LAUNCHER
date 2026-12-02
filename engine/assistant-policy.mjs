@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {json,noLinks,writeJSON} from '../packages/engine/core/io.mjs';
 
-const defaults={permissions:{autoCrash:false,logs:false,autoCrashLogs:false,repairs:true,manageMods:false,clientPatches:false},limits:{dailyAuto:3,maxOutput:512}};
+const defaults={permissions:{autoCrash:false,logs:false,autoCrashLogs:false,repairs:true,manageMods:false,clientPatches:false,sourceTrials:false,authorExtensions:false},limits:{dailyAuto:3,maxOutput:512}};
 function policyWith(previous,patch,{fromDisk=false}={}) {
   if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('AI 权限设置格式无效');
   if(!fromDisk&&Object.keys(patch).some(k=>!['permissions','limits'].includes(k)))throw Error('未知的 AI 权限设置');
@@ -15,7 +15,7 @@ function policyWith(previous,patch,{fromDisk=false}={}) {
   }
   for (const [key,value] of Object.entries(patch.limits||{})) {
     if(fromDisk&&!Object.hasOwn(defaults.limits,key))continue;
-    if (!(key==='dailyAuto'?[1,3,5]:key==='maxOutput'?[256,512,1024]:[]).includes(value)) throw Error('无效的 AI 用量限制');
+    if (!(key==='dailyAuto'?[1,3,5]:key==='maxOutput'?[256,512,1024,2048,4096,8192]:[]).includes(value)) throw Error('无效的 AI 用量限制');
     limits[key]=value;
   }
   if (!permissions.logs || !permissions.autoCrash) permissions.autoCrashLogs=false;

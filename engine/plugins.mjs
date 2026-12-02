@@ -16,8 +16,9 @@ export function cardPlugins({home,choose,request,emit,safeMode=false}) {
     const name=chosen.filePaths[0];if((await fs.stat(name)).size>PLUGIN_LIMIT)throw Error('插件超过大小限制');
     return validatePluginPackage(await fs.readFile(name,'utf8'));
   }
-  async function invoke(action,input) {
+  async function invoke(action,input,recheck) {
     let value;
+    if(action==='plugins.addGenerated')value=validatePluginPackage(input.bundle);
     if(action==='plugins.install'||action==='plugins.submit') {
       if(input.marketId) {
         const record=await request('/api/plugins/'+encodeURIComponent(input.marketId)+'/package');
@@ -31,7 +32,11 @@ export function cardPlugins({home,choose,request,emit,safeMode=false}) {
       let items=await read();
       if(action==='plugins.list')return {items,safeMode,apiVersion:2};
       const index=items.findIndex(row=>row.manifest.id===input.id);
-      if(action==='plugins.install'){
+      if(action==='plugins.addGenerated'){
+        if(items.some(row=>row.manifest.id===value.manifest.id))throw Error('已安装同标识的卡片，请保留现有卡片并为新插件改名或更换标识');
+        await recheck();
+        items.push({manifest:value.manifest,card:value.bundle.card,enabled:false});
+      } else if(action==='plugins.install'){
         items=items.filter(row=>row.manifest.id!==value.manifest.id);
         items.push({manifest:value.manifest,card:value.bundle.card,enabled:false});
       } else if(action==='plugins.disableAll')items=items.map(row=>({...row,enabled:false}));

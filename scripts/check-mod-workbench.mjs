@@ -10,6 +10,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import yazl from 'yazl';
 import {switchWorkspace} from './check-desktop-lite.mjs';
+import {checkTrialControls} from './check-assistant-trial-ui.mjs';
 
 const {version}=JSON.parse(await fs.readFile('package.json','utf8'));
 const dist=path.resolve(process.env.HXZ3_TEST_DIST||path.join('release',version,'windows-x64'));
@@ -27,8 +28,13 @@ const model=http.createServer(async(req,res)=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
   const body=JSON.parse(Buffer.concat(chunks));
   calls.push(body);res.setHeader('Content-Type','application/json');
-  const result={answer:'本机模拟方案。可分别核对待移除的模组，以及修复包中的中文翻译。',actions};
-  res.end(JSON.stringify({choices:[{message:{content:rejectPlan?'不是可执行方案':JSON.stringify(result)}}],usage:{prompt_tokens:24,completion_tokens:9}}));
+  const isPlugin=body.messages.some(m=>m.role==='user'&&m.content.includes('晨间游戏助手'));
+  const result=isPlugin?{answer:'请核对这张卡片的声明和用途。',plugin:{format:'hxz-card-v2',
+    manifest:{id:'morning-workbench',version:'1.0.0',apiVersion:2,name:'晨间游戏助手',author:'测试',description:'显示当前实例和时间',permissions:['home.card']},
+    card:{title:'晨间游戏助手',body:'本地测试卡片',blocks:[{type:'metric',metric:'instance',label:'目标实例'},{type:'metric',metric:'clock',label:'本地时间'},
+      {type:'link',label:'查看游戏库',route:'/library'},{type:'link',label:'前往音乐播放器',route:'/music'}]}}}:
+    {answer:'本机模拟方案。可分别核对待移除的模组，以及修复包中的中文翻译。',actions};
+  res.end(JSON.stringify({choices:[{message:{content:rejectPlan&&!isPlugin?'不是可执行方案':JSON.stringify(result)}}],usage:{prompt_tokens:24,completion_tokens:9}}));
 });
 model.listen(0,'127.0.0.1');await once(model,'listening');
 const endpoint='http://127.0.0.1:'+model.address().port+'/v1',fakeKey='local-workbench-fixture-key';
@@ -82,6 +88,10 @@ try{
   };
   await setPermission('允许助手管理实例模组','manageMods');
   await setPermission('允许助手生成客户端修复模组','clientPatches');
+  await setPermission('允许编写源码并隔离试验','sourceTrials');
+  await setPermission('允许助手编写启动器卡片插件','authorExtensions');
+  await page.getByRole('radiogroup',{name:'每次请求的最大输出'}).getByRole('radio',{name:'4096 token'}).check();
+  await page.waitForFunction(async()=>(await window.launcher.invoke('assistant.status')).value.limits.maxOutput===4096);
   await page.getByLabel('服务地址',{exact:true}).fill(endpoint);
   await page.getByLabel('模型名称',{exact:true}).fill('local-fixture');
   await page.getByLabel('API 密钥',{exact:true}).fill(fakeKey);
@@ -137,7 +147,31 @@ try{
   await workbench.getByRole('radio',{name:'恢复已移除'}).check();
   await workbench.getByLabel('查找已移除的模组').fill('workshop');await button('查找候选').click();await button('确认恢复').click();
   await workbench.getByRole('region',{name:'操作确认'}).waitFor({state:'hidden'});assert.deepEqual(await fs.readFile(existing),bytes);assert.equal(calls.length,2);
-  console.log('Windows 原生模组助手通过：两种工作区、权限与密钥、付费前预览、拒绝无写入、改名模组识别及可逆移除、翻译与物品提示 Java 源码/规则预览、安装及连续撤销两项改动、错误模型输出、免模型费用的查找恢复。');
+  await button('关闭').click();await switchWorkspace(page,false);
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('navigation',{name:'设置分类'}).getByRole('link',{name:'扩展',exact:true}).click();
+  await page.getByRole('button',{name:'请 AI 编写卡片'}).click();
+  const author=page.getByRole('dialog',{name:'编写卡片插件'}),ab=name=>author.getByRole('button',{name,exact:true});
+  await author.getByRole('textbox').fill('创建晨间游戏助手，显示当前实例与时间，附带游戏库和音乐入口。');
+  await ab('预览发送内容').click();assert.equal(calls.length,2);
+  const data=await author.getByLabel('将发送的内容').innerText();assert.ok(!data.includes(id)&&!data.includes(fakeKey));
+  await ab('确认发送').click();await ab('晨间游戏助手').click();
+  const contents=JSON.parse(await author.getByLabel(/文件内容/).textContent());
+  assert.equal(contents.manifest.author,'本机 AI 助手');assert.equal(contents.card.blocks.length,4);
+  const items=()=>page.evaluate(async()=>(await window.launcher.invoke('plugins.list')).value.items);
+  assert.equal((await items()).length,0);
+  await ab('放弃安装').click();assert.equal((await items()).length,0);
+  await ab('晨间游戏助手').click();await ab('安装并保持停用').click();await ab('返回扩展设置').click();
+  assert.equal((await items())[0].enabled,false);
+  const row=page.locator('.setting-line').filter({hasText:'晨间游戏助手'});
+  await row.getByRole('button',{name:'启用',exact:true}).click();await page.getByRole('button',{name:'允许在首页显示'}).click();
+  await nav.getByRole('link',{name:'游戏',exact:true}).click();
+  const card=page.locator('.player-card-content').filter({hasText:'本地测试卡片'});await card.waitFor();
+  assert.match(await card.innerText(),/目标实例/);assert.ok((await card.innerText()).includes(id));assert.match(await card.locator('time').innerText(),/\d{1,2}:\d{2}/);
+  assert.ok(await card.getByRole('button',{name:'前往音乐播放器'}).isDisabled());await card.getByRole('link',{name:'查看游戏库'}).click();
+  assert.equal(new URL(page.url()).hash,'#/library');assert.equal(calls.length,3);
+  await checkTrialControls(page,id,capture);
+  console.log('Windows 原生模组助手、AI 卡片生成、停用安装、启用后多块首页及原生隔离试验显示流程通过。试验阶段/安装回执使用本机 UI 夹具。');
 }catch(e){
   if(page){await capture('mod-workbench-failure').catch(()=>{});console.error(await page.locator('body').innerText().then(s=>s.slice(-1600)).catch(()=>''));}
   throw e;

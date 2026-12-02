@@ -20,6 +20,8 @@ import {modPlanningTarget,requireModPermission} from './assistant-mod-planner.mj
 import {createAssistantModActions} from './assistant-mod-actions.mjs';
 import {createAssistantClientPatch} from './assistant-client-patch.mjs';
 import {createModWorkshop} from './assistant-mod-workshop.mjs';
+import {createSourceTrials,sourceTrialContext} from './assistant-source-trials.mjs';
+import {runSourceTrial} from './assistant-repair-trial.mjs';
 import {createAssistantLogReader} from './assistant-logs.mjs';
 import {createDependencyRepair} from './dependency-repair.mjs';
 import {installVerifiedDependency} from './verified-mod-download.mjs';
@@ -55,14 +57,19 @@ const checkInstance=async id=>preflight(await snapshot(),id,{data:home,roots:[pa
 const logReader=createAssistantLogReader({home,context:async (id,scope)=>({
   ...await (await engine).assistantLogContext(id,scope?.mode),update:await (await updater).invoke('app-update.status')
 })});
+const latestCrash=async()=>(await engine).invoke('diagnostics.current');
 const assistant=launcherAssistant({home,seal:bytes=>vault('vault.seal',bytes),open:bytes=>vault('vault.open',bytes),
-  crash:async()=>(await engine).invoke('diagnostics.current'),instance:checkInstance,logReader,
+  crash:latestCrash,instance:checkInstance,logReader,onInvalidate:()=>trials.clear(),trialRevision:(...args)=>trials.revision(...args),
+  installPlugin:(bundle,recheck)=>cards('plugins.addGenerated',{bundle},recheck),
   modTarget:(id,inventory,question)=>modPlanningTarget(snapshot,home,id,inventory,question),
   task:async()=>(await (await engine).assistantLogContext()).failed});
 const repairs=createDependencyRepair({data:home,snapshot,lock:lockInstance,install:installVerifiedDependency,
   authorize:async()=>{if(!(await assistant.permissions()).repairs)throw Error('已在 AI 设置中关闭本机修复。可在游戏库手动管理模组');}});
 const modServices={home,snapshot,lock:lockInstance};
-const workshop=createModWorkshop({assistant,
+const trialPermission=async()=>requireModPermission(await assistant.permissions(),'sourcePatch');
+const trials=createSourceTrials({context:sourceTrialContext(snapshot,latestCrash),authorize:trialPermission,run:runSourceTrial,
+  installer:createAssistantClientPatch({...modServices,authorize:trialPermission})});
+const workshop=createModWorkshop({assistant,trials,
   mods:createAssistantModActions({...modServices,authorize:async()=>requireModPermission(await assistant.permissions(),'manage')}),
   patches:createAssistantClientPatch({...modServices,authorize:async()=>requireModPermission(await assistant.permissions(),'patch')})});
 const local={
@@ -72,6 +79,8 @@ const local={
   'assistant.policy':assistant.policy, 'assistant.logs':assistant.logs, 'assistant.logPage':assistant.logPage,
   'assistant.autoCrash':assistant.autoCrash, 'assistant.cancelAuto':assistant.cancelAuto,
   'assistant.mods.options':workshop.options,'assistant.mods.apply':workshop.apply,'assistant.mods.undo':workshop.undo,
+  'assistant.trial.start':trials.start,'assistant.trial.status':trials.status,'assistant.trial.cancel':trials.cancel,
+  'assistant.plugin.preview':assistant.pluginPreview,'assistant.plugin.install':assistant.pluginInstall,
   'assistant.preview':assistant.preview, 'assistant.ask':assistant.ask, 'assistant.cancel':assistant.cancel,
   'profile.cards':()=>legacyCardPackage(previousAppData),
   'profile.look':async input=>legacyAppearance(previousAppData,home,await engine,input?.apply===true,input?.scope),
@@ -104,4 +113,4 @@ async function dispatch(action,input){
   if(['account.login','account.remove','account.profile','settings.save','state'].includes(action))identity(service);
   return value;
 }
-wire.onClose(async()=>{try{rtc.dispose();latency.dispose?.();await(await engine).dispose();}finally{process.exit(0);}});
+wire.onClose(async()=>{try{trials.clear();rtc.dispose();latency.dispose?.();await(await engine).dispose();}finally{process.exit(0);}});

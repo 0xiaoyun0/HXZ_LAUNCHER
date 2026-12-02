@@ -12,7 +12,7 @@ export function AssistantSettings(){
   const [pending,setPending]=useState(true),[feedback,setFeedback]=useState(''),[error,setError]=useState('');
   const [confirmClear,setConfirmClear]=useState(false);
   const [topic,setTopic]=useState<GuideTopic>('memory'),[question,setQuestion]=useState('');
-  const input=useRef<HTMLInputElement>(null),logsInput=useRef<HTMLInputElement>(null),modsInput=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
+  const input=useRef<HTMLInputElement>(null),logsInput=useRef<HTMLInputElement>(null),modsInput=useRef<HTMLInputElement>(null),extensionsInput=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
   const [policyFeedback,setPolicyFeedback]=useState(''),[policyFailure,setPolicyFailure]=useState('');
   const adopt=useCallback((data:AssistantStatus)=>{
     setStatus(data);setEndpoint(data.endpoint);setModel(data.model);
@@ -30,7 +30,8 @@ export function AssistantSettings(){
     if(status&&location.state?.focusAssistantKey)input.current?.focus();
     if(status&&location.state?.focusAssistantPolicy)logsInput.current?.focus();
     if(status&&location.state?.focusAssistantMods)modsInput.current?.focus();
-  },[!!status,location.key,location.state?.focusAssistantKey,location.state?.focusAssistantPolicy,location.state?.focusAssistantMods]);
+    if(status&&location.state?.focusAssistantExtensions)extensionsInput.current?.focus();
+  },[!!status,location.key,location.state?.focusAssistantKey,location.state?.focusAssistantPolicy,location.state?.focusAssistantMods,location.state?.focusAssistantExtensions]);
   const newService=!!status&&endpoint.trim()!==status.endpoint;
   async function persist(forget=false){
     if((!status&&!forget)||saving.current)return;
@@ -112,11 +113,18 @@ export function AssistantSettings(){
         <small>可按名称或 AI 方案安装、移除及恢复模组。每次变更都需要你确认。</small></span></label>
       <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={!!permissions.clientPatches}
         onChange={e=>policy({permissions:{clientPatches:e.target.checked}})}/><span><strong>允许助手生成客户端修复模组</strong>
-        <small>方案可生成当前版本支持的客户端修复内容。先查看文件和作用，再决定是否安装。</small></span></label>
+        <small>可按已支持的规则修复译名、模型、物品提示等。先查看文件，再决定是否安装。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={!!permissions.sourceTrials}
+        onChange={e=>policy({permissions:{sourceTrials:e.target.checked}})}/><span><strong>允许编写源码并隔离试验</strong>
+        <small>可在隔离实例验证修复源码。同时允许自动分析并附日志时，可随分析生成草稿，每次最多输出 1024 token。安装前由你确认。</small></span></label>
+      <label className="assistant-policy-option"><input ref={extensionsInput} type="checkbox" disabled={pending} checked={!!permissions.authorExtensions}
+        onChange={e=>policy({permissions:{authorExtensions:e.target.checked}})}/><span><strong>允许助手编写启动器卡片插件</strong>
+        <small>在扩展设置中描述需要的卡片。安装后由你启用。</small></span></label>
       <div className="assistant-field"><strong>每日自动分析上限</strong><ChoiceGroup label="每日自动分析上限" disabled={pending} value={String(limits.dailyAuto)}
         options={[[ '1','1 次'],['3','3 次'],['5','5 次']]} onChange={v=>policy({limits:{dailyAuto:Number(v)}})}/></div>
       <div className="assistant-field"><strong>每次请求的最大输出</strong><ChoiceGroup label="每次请求的最大输出" disabled={pending} value={String(limits.maxOutput)}
-        options={[[ '256','256 token'],['512','512 token'],['1024','1024 token']]} onChange={v=>policy({limits:{maxOutput:Number(v)}})}/></div>
+        options={['256','512','1024','2048','4096','8192'].map(n=>[n,n+' token'])} onChange={v=>policy({limits:{maxOutput:Number(v)}})}/>
+        <small className="assistant-note">较长的源码可能需要更高的输出上限，实际输出越长费用通常越高。</small></div>
       <p className="assistant-note">AI 服务商可能向你的 API 账户收费。发送的摘要、日志和生成的回复都可能计费，单价取决于模型。取消前已处理的内容也可能产生费用。</p>
       {policyFeedback&&<p role="status" className="assistant-note">{policyFeedback}</p>}
       {policyFailure&&<p role="alert" className="inline-error">{policyFailure}</p>}

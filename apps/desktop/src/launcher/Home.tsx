@@ -14,6 +14,7 @@ import {PackIcon} from '../GameLibrary';
 import {HomeRole,HomeServers,InstanceSummary,PlayCalendar} from './HomeSidebar';
 
 import {extension} from './Extensions';
+import {PlayerCardContent} from './PlayerCardContent';
 import {useHomeCards} from '../workspace/useHomeCards';
 const quickLinks=[{to:'/workshop/install',name:'安装游戏',icon:Download},{to:'/multiplayer',name:'联机大厅',icon:Network},{to:'/music',name:'音乐播放器',icon:Music2}];
 export function Home(){
@@ -63,6 +64,6 @@ export function Home(){
       {id:'monitor',title:'默认服务器',w:4,className:'home-servers-card',content:<HomeServers/>,native:true},
       {id:'playtime',title:'游玩日历',w:8,className:'calendar-card',content:<PlayCalendar journal={layout==='journal'}/>,native:true},
       {id:'launch',title:'实例详情',w:4,className:'home-detail-card',content:<InstanceSummary game={focused}/>,native:true},
-      ...playerCards.map(({manifest,card})=>({id:'player-'+manifest.id,title:card.title,w:4,content:<><p>{card.body}</p>{card.route&&<Link className="small-action" to={card.route}>打开{card.title}</Link>}</>}))
+      ...playerCards.map(({manifest,card})=>({id:'player-'+manifest.id,title:card.title,w:4,content:<PlayerCardContent card={card}/>}))
     ]}/></section>;
 }

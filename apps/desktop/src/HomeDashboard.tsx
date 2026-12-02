@@ -1,4 +1,5 @@
 import {useHomeCards} from './workspace/useHomeCards';
+import {PlayerCardContent} from './launcher/PlayerCardContent';
 import {resumeTarget} from '../../../packages/engine/core/resume.mjs';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {useSnapshot} from 'valtio';
@@ -73,6 +74,6 @@ export function Home(){
   {id:'playtime',title:'游玩日历',x:4,y:22,w:8,minW:4,minH:13,content:<PlayCalendar/>},
   {id:'monitor',title:'服务状态',x:0,y:14,w:4,minW:4,minH:5,className:'home-monitor-card',content:<ServerMonitor limit={3}/>} 
  ];
- for(const {manifest,card} of cardsFromPlugins)cards.push({id:'plugin-'+manifest.id,title:card.title,x:0,y:40,w:4,minW:3,minH:4,content:<div className="setting-group"><p>{card.body}</p>{card.route&&<Button onClick={()=>navigate(card.route)}>打开</Button>}</div>});
+ for(const {manifest,card} of cardsFromPlugins)cards.push({id:'plugin-'+manifest.id,title:card.title,x:0,y:40,w:4,minW:3,minH:4,content:<PlayerCardContent card={card}/>});
  return <div className="air-home home-dashboard"><CardBoard id="home" pageTitle label="启动游戏" cards={cards}/><Modal open={manage} onClose={()=>setManage(false)} title="实例管理" wide><InstanceManager/></Modal></div>;
 }

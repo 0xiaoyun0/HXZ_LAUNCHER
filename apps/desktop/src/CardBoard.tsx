@@ -69,7 +69,15 @@ function PlayerBoard({id,cards,label,className='',home=false,pageTitle=false,act
       return true;
     }catch(e){setFailure((e as Error).message);return false;}finally{setPending(null);setBusy(false);}
   }
-  const grouped=!!columns&&!compact&&!custom;
+  const grouped=!!columns?.length&&!compact&&!custom;
+  // Presets describe the built-in cards. Append player cards in the column
+  // closest to their requested width without moving the existing cards.
+  const groups=grouped?columns.map(ids=>visible.filter(row=>ids.includes(row.id)).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id))):[];
+  if(groups.length)for(const row of visible){
+    if(columns.some(ids=>ids.includes(row.id)))continue;
+    const target=groups.find(group=>group[0]?.w===row.w)||groups[groups.length-1];
+    target.push(row);
+  }
   const packed=!compact&&!grouped;
   useCardGrid(grid,packed,JSON.stringify(visible.map(r=>[r.id,r.column,r.gridRow,r.w,r.h,r.fixed,r.locked])));
   const released=useRef<Map<string,DOMRect>|undefined>(undefined);
@@ -112,7 +120,7 @@ function PlayerBoard({id,cards,label,className='',home=false,pageTitle=false,act
       toolbarHost?createPortal(<>{actions}{open}</>,toolbarHost):<div className="board-toolbar">{label&&<strong>{label}</strong>}{actions}{open}</div>}
     {beforeCards}
     <div ref={grid} data-card-grid="" data-card-board={id} data-packed={packed||undefined} data-compact={compact||undefined} className={home?'game-board':'desktop-panel-grid'} data-columns={grouped||undefined} data-custom={custom||undefined} data-editing={editing||undefined}>
-      {grouped?columns!.map(group=><div key={group[0]} className="board-column">{group.map(id=>{const row=visible.find(item=>item.id===id);return row&&renderCard(row);})}</div>):visible.map(renderCard)}
+      {grouped?groups.map((group,i)=><div key={i} className="board-column">{group.map(renderCard)}</div>):visible.map(renderCard)}
     </div>
     {failure&&!manage&&<p role="alert">{failure}</p>}
     {!visible.length&&<div className="empty-board"><span>本页暂未显示卡片</span><button className="small-action" onClick={()=>show()}>选择卡片</button></div>}

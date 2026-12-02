@@ -169,6 +169,13 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
     if(c.root!==saved.root||c.target.loader!==saved.loader||c.target.minecraft!=='1.21.1')throw Error('游戏目录或加载器已变化，请重新预览');
   }
   return {
+    // Internal handoff from a completed native trial. The renderer can only present its ticket.
+    async acceptTrial({id,title,bytes,recheck}){
+      if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>8*1024*1024)throw Error('隔离试验没有可安装的编译产物');
+      const c=await context(id),filename='hxz-trial-'+sum(bytes).slice(0,24)+'.jar';
+      return remember({action:'apply',id,root:c.root,loader:c.target.loader,bytes:Buffer.from(bytes),recheck,plan:{filename,title}},10);
+    },
+    clear(){tickets.clear();},
     async preview(input){
       fields(input,['id','intent']);
       const {id,intent}=input,c=await context(id),plan=renderClientPatch(intent,c.target,template);
@@ -193,7 +200,7 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
         const {plan}=saved,base=path.dirname(c.paths.active),name=plan.filename;
         const output=inside(c.paths.active,name),inactive=inside(c.paths.disabled,name);
         await absent(output);await absent(inactive);await absent(output+'.disabled');
-        const bytes=await jar(plan),digest=createHash('sha512').update(bytes).digest('hex'),tmp=path.join(base,'.hxz-client-'+randomUUID()+'.tmp');
+        const bytes=saved.bytes||await jar(plan),digest=createHash('sha512').update(bytes).digest('hex'),tmp=path.join(base,'.hxz-client-'+randomUUID()+'.tmp');
         await fs.writeFile(tmp,bytes,{flag:'wx'});
         try{
           const simulation=await assessModChange({base,target:c.target,data:home,additions:[{file:tmp,name}]});
@@ -203,6 +210,7 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
           // Fabric needs positive identification of its resource-loading dependency.
           if(simulation.partial&&c.target.loader==='fabric')throw Error('无法完整核对 Fabric 资源加载模块，请先检查实例的模组清单');
           const fresh=await context(id);bind(fresh,saved);await checkSkip(plan,fresh,id);
+          if(saved.recheck)await saved.recheck();
           await authorize();
           await fs.mkdir(c.paths.active,{recursive:true});await absent(output);await absent(inactive);await absent(output+'.disabled');
           await noLinks(tmp);
