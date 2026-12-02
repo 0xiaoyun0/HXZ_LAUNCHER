@@ -42,5 +42,6 @@ test('a failed exit save still stops heartbeat counting for the exited process',
  const f=await fixture(t,'2026-10-21T03:00:00Z'),p=f.make(),file=path.join(f.home,'game-playtime.json');await p.start('game');
  // Make the destination unavailable after start; restore it after the failed exit save.
  await fs.mkdir(file);f.tick(30000);await assert.rejects(p.stop('game'));
- await fs.rmdir(file);f.tick(30000);await p.pulse();assert.equal((await p.snapshot()).totalSeconds,30);
+ await fs.rmdir(file);f.tick(30000);await p.dispose();
+ assert.equal((await f.make().snapshot()).totalSeconds,30,'shutdown retries the last save without billing the gap');
 });

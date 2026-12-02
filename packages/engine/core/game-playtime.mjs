@@ -46,7 +46,7 @@ export function historicalCalendar(calendar,history=[]){
 }
 export function gamePlaytime(home,{wall=Date.now,mono=()=>performance.now(),schedule=setInterval,cancel=clearInterval,onError=()=>{}}={}){
   const file=path.join(home,'game-playtime.json'),sessions=new Set();
-  let queue=Promise.resolve(),data,through=0,previousWall=0,previousMono=0,timer;
+  let queue=Promise.resolve(),data,through=0,previousWall=0,previousMono=0,timer,pendingSave=false;
   const enqueue=fn=>{const task=queue.then(fn,fn);queue=task.catch(()=>{});return task;};
   async function load(){
     if(data)return;
@@ -55,20 +55,26 @@ export function gamePlaytime(home,{wall=Date.now,mono=()=>performance.now(),sche
     through=saved?.through||0;
   }
   async function save(now){
+    pendingSave=true;
     const days={},olderDays={},first=date(Math.max(now,through)-364*dayMs);
     for(const [key,ms] of Object.entries(data.days))(key<first?olderDays:days)[key]=ms;
     await noLinks(file);await writeJSON(file,{...data,days,olderDays,through});
+    pendingSave=false;
   }
   async function checkpoint(now,clock){
     await load();
     const elapsed=Math.max(0,Math.min(60000,clock-previousMono,now-previousWall));
     previousWall=now;previousMono=clock;
     const start=Math.max(now-elapsed,through);
-    if(start>=now)return;
+    if(start>=now){if(pendingSave)await save(now);return;}
     split(start,now,(key,ms,from)=>{data.firstLocal[key]??=from;data.days[key]=Math.min(dayMs,(data.days[key]||0)+ms);});
     through=now;data.updated=now;await save(now);
   }
-  const pulse=()=>{const now=wall(),clock=mono();return enqueue(()=>sessions.size?checkpoint(now,clock):undefined);};
+  async function flush(now,clock){
+    if(sessions.size)await checkpoint(now,clock);
+    else if(pendingSave)await save(now);
+  }
+  const pulse=()=>{const now=wall(),clock=mono();return enqueue(()=>flush(now,clock));};
   return {
     start(key){const now=wall(),clock=mono();return enqueue(async()=>{
       await load();if(sessions.has(key))return;
@@ -81,7 +87,7 @@ export function gamePlaytime(home,{wall=Date.now,mono=()=>performance.now(),sche
     });},
     pulse,
     snapshot(){const now=wall(),clock=mono();return enqueue(async()=>{
-      await load();if(sessions.size)await checkpoint(now,clock);
+      await load();if(sessions.size)await checkpoint(now,clock);else if(pendingSave)await save(now).catch(onError);
       const cutoff=date(now-364*dayMs),last=date(now);
       const all=Object.entries(data.days).sort(([a],[b])=>a.localeCompare(b));
       const days=all.filter(([date,ms])=>date>=cutoff&&date<=last&&ms>=1000).map(([date,ms])=>({date,seconds:Math.floor(ms/1000)}));
@@ -98,7 +104,7 @@ export function gamePlaytime(home,{wall=Date.now,mono=()=>performance.now(),sche
       data.updated=Math.max(data.updated,source.through||0);await save(wall());
     });},
     dispose(){const now=wall(),clock=mono();cancel(timer);timer=null;return enqueue(async()=>{
-      try{if(sessions.size)await checkpoint(now,clock);}finally{sessions.clear();cancel(timer);timer=null;}
+      try{await flush(now,clock);}finally{sessions.clear();cancel(timer);timer=null;}
     });}
   };
 }
