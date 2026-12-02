@@ -66,4 +66,3 @@ try {
   await exited;
   await fs.rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});
 }
-
