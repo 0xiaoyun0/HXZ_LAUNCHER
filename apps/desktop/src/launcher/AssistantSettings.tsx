@@ -57,10 +57,13 @@ export function AssistantSettings(){
   async function policy(patch:{permissions?:Partial<AssistantPolicy['permissions']>;limits?:Partial<AssistantPolicy['limits']>}){
     if(!status||saving.current)return;
     const token=++generation.current;saving.current=true;setPending(true);setPolicyFailure('');setPolicyFeedback('');
+    const permissions={...status.permissions,...patch.permissions};
+    if(!permissions.logs||!permissions.autoCrash)permissions.autoCrashLogs=false;
+    setStatus({...status,permissions,limits:{...status.limits,...patch.limits}});
     try{
       const updated=await invoke<AssistantStatus>('assistant.policy',patch);
       if(token===generation.current){setStatus(updated);setPolicyFeedback('权限与用量设置已保存。');}
-    }catch(e){if(token===generation.current)setPolicyFailure((e as Error).message);}
+    }catch(e){if(token===generation.current){setStatus(status);setPolicyFailure((e as Error).message);}}
     finally{if(token===generation.current){saving.current=false;setPending(false);}}
   }
   const permissions=status?.permissions,limits=status?.limits;
@@ -93,7 +96,7 @@ export function AssistantSettings(){
     {permissions&&limits&&<SettingsSection title="权限与用量"><div className="assistant-guide">
       <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={permissions.autoCrash}
         onChange={e=>policy({permissions:{autoCrash:e.target.checked}})}/><span><strong>游戏崩溃后自动分析</strong>
-        <small>开启后，启动器可直接将崩溃摘要发送给已配置的模型服务。每次只请求一次，服务商可能按用量收费。失败后可手动重试。</small></span></label>
+        <small>回到启动器后，每次崩溃最多发送一次摘要，可能产生模型费用。已发出的请求计入当日次数，失败后可手动重试。</small></span></label>
       <label className="assistant-policy-option"><input type="checkbox" ref={logsInput} disabled={pending} checked={permissions.logs}
         onChange={e=>policy({permissions:{logs:e.target.checked}})}/><span><strong>允许在助手内查阅诊断日志</strong>
         <small>可预览脱敏页，再选定发送范围。手动授权模型查阅日志时，最多追加两次模型请求。</small></span></label>
@@ -107,6 +110,7 @@ export function AssistantSettings(){
         options={[[ '1','1 次'],['3','3 次'],['5','5 次']]} onChange={v=>policy({limits:{dailyAuto:Number(v)}})}/></div>
       <div className="assistant-field"><strong>每次请求的最大输出</strong><ChoiceGroup label="每次请求的最大输出" disabled={pending} value={String(limits.maxOutput)}
         options={[[ '256','256 token'],['512','512 token'],['1024','1024 token']]} onChange={v=>policy({limits:{maxOutput:Number(v)}})}/></div>
+      <p className="assistant-note">AI 服务商可能向你的 API 账户收费。发送的摘要、日志和生成的回复都可能计费，单价取决于模型。取消前已处理的内容也可能产生费用。</p>
       {policyFeedback&&<p role="status" className="assistant-note">{policyFeedback}</p>}
       {policyFailure&&<p role="alert" className="inline-error">{policyFailure}</p>}
     </div></SettingsSection>}

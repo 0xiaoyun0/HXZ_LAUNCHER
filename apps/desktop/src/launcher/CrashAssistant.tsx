@@ -107,8 +107,8 @@ export function CrashAssistant({id,created,dependencies=[],onWriting}:{id:string
       {phase==='ready'&&<div className="assistant-actions"><button type="button" className="launch-primary" onClick={()=>setPhase(suggestion.related.length?'review':'adopted')}>
         {suggestion.related.length?'同意并查看修复选项':'采纳建议'}</button><button type="button" className="small-action" onClick={defer}>暂不处理</button></div>}
       {phase==='adopted'&&<p role="status">已采纳。可按上面的步骤手动排查。</p>}
-      {phase==='review'&&<><AssistantRepairs target={{id}} riskIds={suggestion.related} initialReview onWriting={onWriting} onChanged={()=>setChanged(true)}
-        manage={()=>{ui.instance=id;ui.dialog='mods';}}/>{changed&&<p role="status">实例文件已有更改。再次启动可验证修复结果。</p>}</>}
+      {phase==='review'&&<div className="assistant-flow" style={{justifySelf:'stretch'}}><AssistantRepairs target={{id}} riskIds={suggestion.related} initialReview onWriting={onWriting} onChanged={()=>setChanged(true)}
+        manage={()=>{ui.instance=id;ui.dialog='mods';}}/>{changed&&<p role="status">实例文件已有更改。再次启动可验证修复结果。</p>}</div>}
     </>}
   </section>;
 }

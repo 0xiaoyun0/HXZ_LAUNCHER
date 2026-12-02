@@ -22,7 +22,12 @@ export function AssistantLogBrowser({context,onChange,locked}:{context:LogContex
   const [pending,setPending]=useState(''),[error,setError]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]),[allowed,setAllowed]=useState<string[]>([]);
   const request=useRef(0);
+  const documentView=useRef<HTMLPreElement>(null),keyboardSource=useRef<HTMLButtonElement|null>(null);
   useEffect(()=>()=>{++request.current;},[]);
+  useEffect(()=>{
+    if(page&&keyboardSource.current===document.activeElement)documentView.current?.focus();
+    if(page)keyboardSource.current=null;
+  },[page]);
   const update=(next:Attachment[],access:string[])=>{setAttachments(next);setAllowed(access);onChange({pages:next.map(a=>a.token),logAccess:access});};
   async function loadSources(){
     const seq=++request.current;setPending('正在读取日志目录…');setError('');
@@ -37,8 +42,9 @@ export function AssistantLogBrowser({context,onChange,locked}:{context:LogContex
     }catch(e){if(seq===request.current)setError((e as Error).message);}
     finally{if(seq===request.current)setPending('');}
   }
-  async function read(source:Source,cursors:(string|undefined)[]){
+  async function read(source:Source,cursors:(string|undefined)[],sourceButton:HTMLButtonElement|null=null){
     const seq=++request.current;setPending('正在读取并脱敏…');setError('');
+    keyboardSource.current=sourceButton;
     setActive(source);setPage(null);setHistory(cursors);
     try{
       const data=await invoke<LogPage>('assistant.logPage',{...context,sourceId:source.id,cursor:cursors.at(-1)});
@@ -63,7 +69,7 @@ export function AssistantLogBrowser({context,onChange,locked}:{context:LogContex
       {sources&&sources.length>0&&<>
         <label className="assistant-field"><span>筛选日志来源</span><input type="search" placeholder="日志名称或日期（年-月-日）" value={filter} onChange={e=>{setFilter(e.target.value);setBatch(0);}}/></label>
         <ul className="assistant-log-sources">{shown.slice(current*perView,(current+1)*perView).map(source=><li key={source.id}>
-          <button type="button" className="assistant-log-source" aria-pressed={active?.id===source.id} onClick={()=>read(source,[undefined])}>
+          <button type="button" className="assistant-log-source" aria-pressed={active?.id===source.id} onClick={e=>read(source,[undefined],e.detail===0?e.currentTarget:null)}>
             <strong>{source.label}</strong><small>{[scopeNames[source.scope||''],modified(source.updated),typeof source.size==='number'?source.size.toLocaleString('zh-CN')+' 字节':''].filter(Boolean).join(' · ')}</small></button>
           <label className="assistant-log-check"><input type="checkbox" disabled={selectionLocked} aria-label={'允许 AI 查阅 '+source.label} checked={allowed.includes(source.id)}
             onChange={e=>update(attachments,e.target.checked?[...allowed,source.id]:allowed.filter(v=>v!==source.id))}/>允许查阅</label></li>)}</ul>
@@ -82,7 +88,7 @@ export function AssistantLogBrowser({context,onChange,locked}:{context:LogContex
       {page&&active&&<div className="assistant-log-view">
         <h3>{active.label}</h3><p>{logRange(page)} · {history.length===1?'最新一页':'从最新起第 '+history.length+' 页'}</p>
         {page.truncated&&<p className="assistant-note">读取时有超长日志行被省略。</p>}
-        <pre className="assistant-document" tabIndex={0} aria-label="本机脱敏日志">{page.text||'本页没有可显示的文本。'}</pre>
+        <pre className="assistant-document" ref={documentView} tabIndex={0} aria-label="本机脱敏日志">{page.text||'本页没有可显示的文本。'}</pre>
         <nav className="assistant-actions" aria-label="切换日志片段">
           <button type="button" className="small-action" disabled={busy||history.length<2} onClick={()=>read(active,history.slice(0,-1))}>更新一页</button>
           <button type="button" className="small-action" disabled={busy||!page.nextCursor} onClick={()=>read(active,[...history,page.nextCursor!])}>更早一页</button>
