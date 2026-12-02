@@ -187,21 +187,37 @@ try{
   await swipe(x,y,0,target.y+target.height*.65-y);
   await page.waitForFunction(()=>document.querySelector('.town-edit-card strong')?.textContent==='服务器公告');
   await sheet.getByRole('button',{name:'恢复默认顺序与显示'}).click();
-  const header=await sheet.locator('header').boundingBox();
+  const dragHeader=sheet.locator(':scope > header');
+  await dragHeader.scrollIntoViewIfNeeded();
   const sheetBox=await sheet.boundingBox();
   assert.ok(sheetBox.x<=1&&Math.abs(sheetBox.width-390)<=1&&Math.abs(sheetBox.y+sheetBox.height-844)<=1,'手机面板贴合两侧与底边');
-  const headerPoint={x:header.x+header.width/2,y:header.y+12};
+  const headerPoint=await dragHeader.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    for(const y of [r.top+r.height/2,r.top+12]){
+      for(const x of [r.left+r.width*.45,r.left+r.width*.25]){
+        const target=document.elementFromPoint(x,y);
+        if(el.contains(target)&&!target.closest('button,a'))return {x,y};
+      }
+    }
+    throw Error('面板标题栏没有可触摸的拖动区域');
+  });
+  async function moveSheet(offsets){
+    for(const offset of offsets){
+      await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...headerPoint,y:headerPoint.y+offset}]});
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+    }
+  }
   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[headerPoint]});
-  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...headerPoint,y:headerPoint.y+32}]});
+  await moveSheet([8,16,24,32]);
   const sheetAtOffset=([min,max])=>{
     const amount=parseFloat(document.querySelector('.modal[data-dragging]')?.style.getPropertyValue('--sheet-drag'));
     return amount>=min&&amount<=max;
   };
   await page.waitForFunction(sheetAtOffset,[12,32],{timeout:5000});
-  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...headerPoint,y:headerPoint.y+3}]});
+  await moveSheet([24,16,8,3]);
   await page.waitForFunction(sheetAtOffset,[0,3],{timeout:5000});
   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await swipe(header.x+header.width/2,header.y+12,0,100);
+  await swipe(headerPoint.x,headerPoint.y,0,100);
   await sheet.waitFor({state:'hidden'});
   await touch.detach();
   await page.emulateMedia({reducedMotion:'reduce'});
