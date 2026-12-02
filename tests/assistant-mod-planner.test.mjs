@@ -6,7 +6,7 @@ import os from 'node:os';
 import {launcherAssistant} from '../engine/assistant.mjs';
 import {createModWorkshop} from '../engine/assistant-mod-workshop.mjs';
 
-async function fixture(t){
+async function fixture(t,loader='fabric'){
   const home=await fs.mkdtemp(path.join(os.tmpdir(),'hxz-plan-'));t.after(()=>fs.rm(home,{recursive:true,force:true}));
   const id='私人实例',cwd=path.join(home,'world'),question='安装 Sodium，移除旧版本';
   let binding='original',time=100,packet={answer:'请核对版本。',actions:[{kind:'add',query:'Sodium'},{kind:'remove',query:'Sodium 0.5'}]};
@@ -14,7 +14,7 @@ async function fixture(t){
   const assistant=launcherAssistant({home,seal:value=>value,open:value=>value,now:()=>time,
     crash:async()=>({id,cwd,created:45,code:1,issue:{code:'missing-dependency'},summary:'java.lang.IllegalStateException'}),
     modTarget:async (value,inventory,resourceQuestion)=>{assert.equal(value,id);return {binding,cwd,
-      platform:{minecraft:'1.21.1',loader:'fabric',loaderVersion:'0.16.10'},mods:['sodium 0.5'],
+      platform:{minecraft:'1.21.1',loader,loaderVersion:loader==='fabric'?'0.16.10':'21.1.250'},mods:['sodium 0.5'],
       evidence:resourceQuestion?['item.fixture.cup · 旧杯子']:[]};},
     request:async(url,init)=>{calls.push(JSON.parse(init.body));return Response.json({choices:[{message:{content:typeof packet==='string'?packet:JSON.stringify(packet)}}],usage:{prompt_tokens:48,completion_tokens:26}});}
   });
@@ -63,6 +63,22 @@ test('only a relevant request with client repair permission attaches local resou
   assert.match((await f.assistant.preview(request)).text,/item.fixture.cup/);
   assert.doesNotMatch((await f.assistant.preview(f.input)).text,/旧杯子|IllegalStateException/);
   assert.equal(f.calls.length,0);
+});
+
+test('typed tooltip suggestions stay on supported clients and reject broad or ambiguous rules',async t=>{
+  const edit={type:'tooltip',operation:'dedupe',item:'minecraft:iron_ingot',match:'可回收',advanced:false};
+  for(const loader of ['neoforge','fabric']){
+    const f=await fixture(t,loader);
+    await f.assistant.policy({permissions:{clientPatches:true}});
+    const ask=async change=>{
+      f.setPacket({answer:'核对物品提示规则。',actions:[{kind:'patch',title:'铁锭提示去重',edits:[change]}]});
+      return f.assistant.ask(await f.assistant.preview({...f.input,question:'铁锭 minecraft:iron_ingot 的提示重复了，保留第一条可回收。'}));
+    };
+    assert.equal((await ask(edit)).actions.length,loader==='neoforge'?1:0);
+    assert.equal(f.calls[0].messages[0].content.includes('"type":"tooltip"'),loader==='neoforge');
+    for(const invalid of [{...edit,item:'*'},{...edit,match:undefined},{...edit,advanced:'true'},{...edit,value:'多余的字段'}])
+      assert.equal((await ask(invalid)).actions.length,0);
+  }
 });
 
 test('client repair source is a previewable constrained plan; settings, expiry and malformed responses cannot authorize writes',async t=>{

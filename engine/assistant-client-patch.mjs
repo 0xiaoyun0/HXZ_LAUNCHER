@@ -10,6 +10,7 @@ import {instanceTarget} from '../packages/engine/core/mod-plan.mjs';
 import {loaderVersion} from '../packages/engine/core/room-instance.mjs';
 import {installedModRisks,assessModChange} from '../packages/engine/core/mod-risks.mjs';
 import {clientPatchJava,optionalScreen,templateTag} from './client-patch-java.mjs';
+import {clientTooltipJava,clientTooltipPackage} from './client-tooltip-java.mjs';
 
 const sum=value=>createHash('sha256').update(value).digest('hex');
 const stamp=st=>[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':');
@@ -24,13 +25,30 @@ function resourceName(name){
   return typeof name==='string'&&name.length<=100&&name.split('/').every(s=>/^[a-z0-9_][a-z0-9_.-]*$/.test(s)&&!s.endsWith('.')&&!reserved.test(s));
 }
 function namespace(name){return typeof name==='string'&&/^[a-z0-9_][a-z0-9_-]{0,63}$/.test(name)&&!reserved.test(name);}
+function tooltipRule(edit){
+  fields(edit,['type','item','operation','match','value','advanced']);
+  const id=typeof edit.item==='string'?edit.item.split(':'):[];
+  if(id.length!==2||!namespace(id[0])||!resourceName(id[1]))throw Error('物品提示必须指定一个完整物品 ID');
+  const text=value=>safeText(value)&&value.trim().length>0&&value.length<=256;
+  const required={append:['value'],replace:['match','value'],dedupe:['match']};
+  const keys=typeof edit.operation==='string'&&Object.hasOwn(required,edit.operation)?required[edit.operation]:null;
+  if(!keys||keys.some(k=>!text(edit[k]))||['match','value'].some(k=>!keys.includes(k)&&Object.hasOwn(edit,k))||
+    (Object.hasOwn(edit,'advanced')&&typeof edit.advanced!=='boolean'))throw Error('请提供有效的物品提示操作、精确文本及高级提示条件');
+  const rule={item:edit.item,operation:edit.operation};
+  for(const k of keys)rule[k]=edit[k];
+  if(Object.hasOwn(edit,'advanced'))rule.advanced=edit.advanced;
+  return rule;
+}
 function validate(intent){
   fields(intent,['kind','title','edits']);
   if(intent.kind!=='patch'||!safeText(intent.title)||intent.title.trim().length===0||intent.title.length>70||
     !Array.isArray(intent.edits)||!intent.edits.length||intent.edits.length>32)throw Error('请提供补丁名称与 1 至 32 项客户端修复');
-  const resources=new Map(),names=new Set();
+  const resources=new Map(),names=new Set(),tooltips=[];
   let skip=false;
   for(const edit of intent.edits){
+    if(edit?.type==='tooltip'){
+      tooltips.push(tooltipRule(edit));continue;
+    }
     if(edit?.type==='skipOptionalScreen'){
       fields(edit,['type','className']);
       if(edit.className!==optionalScreen||skip)throw Error('只有已核实的 Xaero 更新提示可以跳过');
@@ -54,50 +72,63 @@ function validate(intent){
       const file='assets/'+edit.namespace+'/models/item/'+edit.item+'.json';
       if(resources.has(file))throw Error('同一物品模型只能设置一次');
       resources.set(file,{parent:'minecraft:item/generated',textures:{layer0:edit.texture}});
-    }else throw Error('支持翻译、物品模型和已核实的可选弹窗修复');
+    }else throw Error('支持翻译、物品模型、物品提示和已核实的可选弹窗修复');
   }
-  return {resources,names,skip,title:intent.title.trim()};
+  return {resources,names,skip,tooltips,title:intent.title.trim()};
+}
+function compileEntry(template,name,tag,base){
+  if(!template?.[name])throw Error('此构建缺少已编译的客户端修复模板，请更新启动器');
+  const bytes=Buffer.from(template[name],'base64'),needle=Buffer.from(templateTag);
+  let at=bytes.indexOf(needle);
+  if(at<0||bytes.readUInt32BE(0)!==0xcafebabe)throw Error('客户端模板校验失败');
+  while(at>=0){bytes.write(tag,at,tag.length,'ascii');at=bytes.indexOf(needle,at+tag.length);}
+  return {path:base+name+'.class',bytes};
 }
 export function renderClientPatch(intent,target,template){
-  const {resources,names,skip,title}=validate(intent);
+  const {resources,names,skip,tooltips,title}=validate(intent);
   if(target.minecraft!=='1.21.1'||!['fabric','neoforge'].includes(target.loader))throw Error('客户端补丁目前支持 Minecraft 1.21.1 的 NeoForge 与 Fabric 实例');
   if(skip&&target.loader!=='neoforge')throw Error('这项可选弹窗修复仅适用于指定的 NeoForge 1.21.1 组合');
+  if(tooltips.length&&target.loader!=='neoforge')throw Error('物品提示规则需要 NeoForge 1.21.1');
   const files=new Map([...resources].sort(([a],[b])=>a.localeCompare(b)).map(([p,v])=>[p,json(v)]));
-  const tag=sum(JSON.stringify([target.loader,target.minecraft,title,skip,[...files]])).slice(0,16);
+  const identity=[target.loader,target.minecraft,title,skip,[...files]];
+  if(tooltips.length)identity.push(tooltips);
+  const tag=sum(JSON.stringify(identity)).slice(0,16);
   const mod='zzhxzfix_'+tag,filename='hxz-client-'+tag+'.jar';
   files.set('pack.mcmeta',json({pack:{pack_format:34,description:title}}));
-  let classEntry;
+  const classes=[];
   if(target.loader==='fabric'){
     files.set('fabric.mod.json',json({schemaVersion:1,id:mod,name:title,version:'1.0.0',environment:'client',
       depends:{minecraft:'1.21.1','fabric-resource-loader-v0':'*'}}));
   }else{
     const dependencies=[...names].filter(n=>/^[a-z][a-z0-9_]{1,63}$/.test(n)&&!['minecraft','neoforge'].includes(n)).sort();
-    let descriptor='modLoader="lowcodefml"\nloaderVersion="[4,5)"\nlicense="All rights reserved"\n'+
+    let descriptor='modLoader="'+(tooltips.length?'javafml':'lowcodefml')+'"\nloaderVersion="[4,5)"\nlicense="All rights reserved"\n'+
       '[[mods]]\nmodId="'+mod+'"\nversion="1.0.0"\ndisplayName='+JSON.stringify(title)+'\n'+
       '[[dependencies.'+mod+']]\nmodId="minecraft"\ntype="required"\nversionRange="[1.21.1]"\nside="CLIENT"\n';
     for(const id of dependencies)descriptor+='[[dependencies.'+mod+']]\nmodId="'+id+'"\ntype="optional"\nversionRange=""\nordering="AFTER"\nside="CLIENT"\n';
+    if(tooltips.length){
+      // Mixin owns its entire package and prevents FML from loading ordinary classes there.
+      const base=clientTooltipPackage(tag).replaceAll('.','/')+'/';
+      classes.push(compileEntry(template,'TooltipRules',tag,base));
+      files.set('META-INF/hxz-source/'+base+'TooltipRules.java',clientTooltipJava(tag));
+      files.set(base+'tooltip-rules.json',json(tooltips));
+    }
     if(skip){
-      if(!template)throw Error('此构建缺少已编译的客户端修复模板，请更新启动器');
-      const packageName='town.hxz.patch.p'+tag,base=packageName.replaceAll('.','/')+'/SkipOptionalScreen';
-      const bytes=Buffer.from(template,'base64'),needle=Buffer.from(templateTag);
-      let at=bytes.indexOf(needle);
-      if(at<0||bytes.readUInt32BE(0)!==0xcafebabe)throw Error('客户端模板校验失败');
-      while(at>=0){bytes.write(tag,at,tag.length,'ascii');at=bytes.indexOf(needle,at+tag.length);}
-      classEntry={path:base+'.class',bytes};
-      files.set('META-INF/hxz-source/'+base+'.java',clientPatchJava(tag));
+      const packageName='town.hxz.patch.p'+tag,base=packageName.replaceAll('.','/')+'/';
+      classes.push(compileEntry(template,'SkipOptionalScreen',tag,base));
+      files.set('META-INF/hxz-source/'+base+'SkipOptionalScreen.java',clientPatchJava(tag));
       const mixin=mod+'.mixins.json';
       files.set(mixin,json({required:false,minVersion:'0.8',package:packageName,compatibilityLevel:'JAVA_21',client:['SkipOptionalScreen']}));
       descriptor+='[[mixins]]\nconfig="'+mixin+'"\n';
     }
     files.set('META-INF/neoforge.mods.toml',descriptor);
   }
-  return {filename,mod,title,skip,files:[...files].map(([path,content])=>({path,content})),classEntry};
+  return {filename,mod,title,skip,tooltips:tooltips.length,files:[...files].map(([path,content])=>({path,content})),classes};
 }
 async function jar(plan){
   const zip=new yazl.ZipFile(),result=buffer(zip.outputStream);
   const options={mtime:new Date(2000,0,1),forceDosTimestamp:true};
   for(const file of plan.files)zip.addBuffer(Buffer.from(file.content),file.path,options);
-  if(plan.classEntry)zip.addBuffer(plan.classEntry.bytes,plan.classEntry.path,options);
+  for(const compiled of plan.classes)zip.addBuffer(compiled.bytes,compiled.path,options);
   zip.end();return result;
 }
 async function absent(file){
@@ -106,7 +137,7 @@ async function absent(file){
   throw Error('实例中已存在相同名称的补丁，请先核对现有模组');
 }
 export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Date.now,
-  template=typeof __HXZ_CLIENT_PATCH_CLASS__==='string'?__HXZ_CLIENT_PATCH_CLASS__:null}){
+  template=typeof __HXZ_CLIENT_PATCH_CLASS__!=='undefined'?__HXZ_CLIENT_PATCH_CLASS__:null}){
   const tickets=new Map();
   function remember(entry,minutes){
     for(const [key,item] of tickets)if(item.expires<=now())tickets.delete(key);
@@ -145,10 +176,11 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
       if(c.target.loader==='fabric')warnings.push('需要已启用 Fabric API 的资源加载模块。');
       if(plan.files.some(f=>f.path.includes('/models/')))warnings.push('物品模型引用的纹理必须已存在。');
       if(plan.skip)warnings.push('从标题画面打开 Xaero 更新提示时会留在标题画面，其他画面仍可打开。游戏运行时会重新核对适用版本。');
+      if(plan.tooltips)warnings.push('只调整指定物品在客户端显示的提示，保留物品名称和交互文本。规则按预览顺序执行。');
       if(plan.files.some(f=>f.path.startsWith('assets/')))warnings.push('高优先级的玩家资源包可以覆盖这些资源。');
       const token=remember({action:'apply',id,root:c.root,loader:c.target.loader,plan},10);
       const files=plan.files.map(file=>({...file}));
-      if(plan.classEntry)files.push({path:plan.classEntry.path,content:'由预览中的固定 Java 源码模板编译 · SHA-256 '+sum(plan.classEntry.bytes)});
+      for(const compiled of plan.classes)files.push({path:compiled.path,content:'由预览中的固定 Java 源码模板编译 · SHA-256 '+sum(compiled.bytes)});
       return {message:warnings.join(' '),options:[{token,title:plan.title,detail:plan.filename+' · '+c.target.loader+' 1.21.1',files}]};
     },
     async apply(input){
@@ -177,7 +209,8 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
           if(!staged.isFile()||staged.nlink!==1||staged.size!==bytes.length||await hash(tmp,'sha256')!==fileHash)throw Error('待安装补丁已变化，请重新生成');
           await fs.link(tmp,output);
           tickets.delete(input.token);
-          return {message:'已安装 '+name+'。下次启动生效。',undoToken:remember({action:'undo',id,root:c.root,loader:c.target.loader,name,fileHash},30)};
+          const undoToken=remember({action:'undo',id,root:c.root,loader:c.target.loader,name,fileHash},30);
+          return {message:'已安装 '+name+'。下次启动生效。',undoToken,undoExpiresAt:tickets.get(undoToken).expires};
         }finally{await fs.unlink(tmp).catch(()=>{});}
       });
     },

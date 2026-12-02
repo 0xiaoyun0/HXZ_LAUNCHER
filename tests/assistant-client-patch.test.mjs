@@ -44,7 +44,8 @@ test('client patch preview binds exact texts, installs one resource-only NeoForg
   await assert.rejects(fs.stat(f.mods),{code:'ENOENT'});
   option.files[0].content='changed in renderer';
   f.permit(false);await assert.rejects(f.api.apply({id,token:option.token}),/permission/);f.permit(true);
-  const {undoToken}=await f.api.apply({id,token:option.token});
+  const {undoToken,undoExpiresAt}=await f.api.apply({id,token:option.token});
+  assert.equal(undoExpiresAt,500+30*60000);
   const [name]=await fs.readdir(f.mods),file=path.join(f.mods,name),entries=await contents(file);
   assert.equal(entries.size,4);
   assert.equal(JSON.parse(entries.get('assets/workshop_tools/lang/zh_cn.json'))[translation.key],translation.value);
@@ -112,4 +113,39 @@ test('the executable repair only packages the trusted client Mixin and is gated 
   assert.equal(entries.get(cls[0]).includes(Buffer.from(templateTag)),false);
   const mixin=JSON.parse(entries.get([...entries.keys()].find(k=>k.endsWith('mixins.json'))));
   assert.deepEqual(mixin.client,['SkipOptionalScreen']);assert.equal(mixin.mixins,undefined);
+});
+test('tooltip rules package a physical-client subscriber and isolate model-authored conditions as reviewed data',async t=>{
+  const template=await compileClientPatch(),f=await fixture(t,'neoforge',{template});
+  const base={type:'tooltip',item:'workshop_tools:wrench'};
+  const replace={...base,operation:'replace',match:'wrench.mode',value:'当前模式'};
+  const append={...base,operation:'append',value:'按 Shift 切换',advanced:true};
+  const dedupe={...base,operation:'dedupe',match:'配置完成'};
+  const option=await f.preview(translation,replace,append,dedupe);
+  const rules=option.files.find(e=>e.path.endsWith('/tooltip-rules.json'));
+  assert.deepEqual(JSON.parse(rules.content),[replace,append,dedupe].map(({type,...rule})=>rule));
+  replace.value='changed after preview';
+  const {undoToken}=await f.api.apply({id,token:option.token});
+  const [name]=await fs.readdir(f.mods),entries=await contents(path.join(f.mods,name));
+  assert.equal(entries.get(rules.path).toString(),rules.content);
+  const descriptor=parse(entries.get('META-INF/neoforge.mods.toml').toString());
+  assert.equal(descriptor.modLoader,'javafml');
+  const sources=[...entries].filter(([k])=>k.endsWith('TooltipRules.java'));
+  assert.equal(sources.length,1);
+  const source=sources[0][1].toString(),binary=entries.get([...entries.keys()].find(k=>k.endsWith('TooltipRules.class')));
+  assert.ok(source.includes('@Mod(value = "'+descriptor.mods[0].modId+'", dist = Dist.CLIENT)'));
+  assert.ok(source.includes('@EventBusSubscriber(modid = "'+descriptor.mods[0].modId+'", value = Dist.CLIENT)'));
+  assert.ok(binary.includes(Buffer.from(descriptor.mods[0].modId)));
+  assert.equal(source.includes('按 Shift'),false);
+  assert.equal(binary.includes(Buffer.from(templateTag)),false);
+  assert.equal(binary.includes(Buffer.from('按 Shift')),false);
+  const combined=renderClientPatch(patch(skip,append),{loader:'neoforge',minecraft:'1.21.1'},template);
+  const mixin=JSON.parse(combined.files.find(file=>file.path.endsWith('.mixins.json')).content);
+  const listener=combined.classes.find(c=>c.path.endsWith('TooltipRules.class'));
+  assert.equal(listener.path.startsWith(mixin.package.replaceAll('.','/')+'/'),false);
+  await f.api.undo({id,token:undoToken});
+  assert.deepEqual(await fs.readdir(f.mods),[]);
+  for(const invalid of [{...append,item:'*'},{...append,item:'minecraft:../stick'},{...append,match:'not allowed'},
+    {...append,advanced:'false'},{...replace,match:''},{...dedupe,value:'no'},{...dedupe,operation:'script'}])
+    await assert.rejects(f.preview(invalid),/物品/);
+  assert.throws(()=>renderClientPatch(patch(append),{minecraft:'1.21.1',loader:'fabric'}),/NeoForge/);
 });
