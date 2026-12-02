@@ -1,0 +1,38 @@
+name: Public update channels
+
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Download and verify complete release assets
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 4 * * 2'
+  push:
+    branches: [main, 'codex/maintenance-*']
+    paths:
+      - '.github/workflows/update-channel.yml'
+      - 'scripts/check-public-updates.mjs'
+      - 'scripts/*update*.mjs'
+      - 'scripts/prepare-*-draft.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  public-channels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - if: inputs.full != true
+        run: node scripts/check-public-updates.mjs
+      - if: inputs.full == true
+        run: node scripts/check-public-updates.mjs --full
