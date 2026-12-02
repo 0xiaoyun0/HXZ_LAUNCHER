@@ -31,7 +31,7 @@
 .game-board .home-instance-row .instance-info strong {font-weight:640}
 .game-board .instance-toolbar>label {flex:1 1 8rem}
 .game-board .instance-toolbar {align-items:stretch}
-[data-skin] .launcher-frame .featured-game,[data-skin] .launcher-frame .featured-game.focused:hover {
+[data-skin] .launcher-frame .featured-game {
   isolation:isolate;position:relative;overflow:hidden;min-height:106px;padding:15px clamp(15px,1.8vw,27px);margin-bottom:16px;
   background:var(--accent-soft);border:0;box-shadow:none
 }

@@ -15,7 +15,7 @@
   color:var(--pane-fg,var(--desk-ink));border:1px solid var(--edge);border-radius:var(--control-radius);text-decoration:none;font-size:.82rem}
 .home-quick-links a:hover {border-color:var(--accent-text)}
 .home-quick-links a svg:last-child {color:var(--pane-link,var(--accent-text))}
-[data-skin] .game-board .featured-game,[data-skin] .launcher-frame .featured-game.focused:hover {
+[data-skin] .game-board .featured-game {
   position:relative;isolation:isolate;overflow:hidden;margin:0 0 13px;min-height:90px;gap:12px;padding:14px clamp(12px,1.6vw,24px);
   border:1px solid var(--accent-border);border-radius:var(--desk-radius);box-shadow:none;
   background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 14%,var(--solid)),color-mix(in srgb,var(--accent) 4%,var(--solid)))}

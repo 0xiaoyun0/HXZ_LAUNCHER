@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {redactDiagnostic} from '../packages/engine/core/diagnostics.mjs';
 
 export async function checkPlayerActionMotion(page,native,capture){
   const nav=page.getByRole('navigation',{name:'主导航'});
@@ -104,10 +105,19 @@ export async function checkPlayerActionMotion(page,native,capture){
   }
   if(originalSize)await page.setViewportSize(originalSize);
   await capture('windows-task-flow');
-  await page.getByRole('button',{name:'收起任务',exact:true}).click();
+  const closeTasks=page.getByRole('button',{name:'收起任务',exact:true});
+  if(await closeTasks.isVisible())await closeTasks.click({timeout:2000}).catch(async error=>{
+    if(await closeTasks.isVisible())throw error;
+  });
   const stopGame=launch.getByRole('button',{name:'停止游戏'});
+  const failure=page.getByRole('dialog',{name:'游戏异常诊断'});
   try{
-    await stopGame.waitFor({timeout:90000});
+    await stopGame.or(failure).first().waitFor({timeout:90000});
+    if(await failure.isVisible()){
+      await failure.getByRole('button',{name:'错误上下文与原始记录'}).click();
+      const diagnostic=redactDiagnostic(await page.locator('.diagnosis').innerText());
+      throw new Error('合成实例的 Java 进程异常退出。'+diagnostic.slice(-1800));
+    }
   }catch(error){
     await page.locator('.launcher-status button').last().click({timeout:1500}).catch(()=>{});
     const progress=await page.locator('.task-stage-heading,.task-phase-swap,.task-waiting,.task-step-title,.task-drawer .issue-help')

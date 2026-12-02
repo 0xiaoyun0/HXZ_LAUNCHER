@@ -190,6 +190,13 @@ function homeGeometry(){
 // Resize a card inside the same window, as when the player moves it between columns.
 async function exerciseCardWidth(page){
   const board=page.locator('main [data-board=home]').first(),grid=board.locator('[data-card-grid]').first();
+  const feature=board.locator('.featured-game');
+  const size=()=>feature.evaluate(el=>[el.offsetWidth,el.offsetHeight]);
+  await page.mouse.move(1,1);
+  const idle=await size();
+  await feature.hover();
+  assert.deepEqual(await size(),idle,'悬停时实例卡片的大小必须保持稳定');
+  await page.mouse.move(1,1);
   const compact=await grid.getAttribute('data-compact'),boardStyle=await board.getAttribute('style');
   try{
     await board.evaluate(el=>{el.style.inlineSize='31em';el.style.maxInlineSize='100%';});
