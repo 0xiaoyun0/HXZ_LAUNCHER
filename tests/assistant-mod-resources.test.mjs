@@ -43,8 +43,11 @@ test('limits proof length and decoded tables, strips unsafe phrases and never op
   const f=await fixture(t);
   const translations=Object.fromEntries(Array.from({length:70},(_,i)=>['town.key.'+i,'A description '+i+' of an item']));
   await f.add('oversize','town',{'assets/town/lang/en_us.json':'{"town.big":"'+ 'a'.repeat(400000)+'"}',
-    'assets/town/lang/zh_cn.json':{...translations,'town.secret':'https://private.invalid/token'}});
+    'assets/town/lang/zh_cn.json':{...translations,'town.secret':'https://private.invalid/token',
+      'town.path':'Loaded from /home/example/private','town.address':'Connected to 192.0.2.15',
+      'town.credential':'Authorization: Bearer example-secret'}});
   assert.deepEqual(await f.read('翻译 town.big'),[]);assert.deepEqual(await f.read('翻译 town.secret'),[]);
+  for(const key of ['town.path','town.address','town.credential'])assert.deepEqual(await f.read('翻译 '+key),[]);
   const sample=await f.read('帮我翻译 town');assert.equal(sample.length,12);assert.ok(sample.join('\n').length<=1800);
   f.rows[0].file='mods/../mods/oversize.jar';assert.deepEqual(await f.read('帮我翻译 town'),[]);
 });

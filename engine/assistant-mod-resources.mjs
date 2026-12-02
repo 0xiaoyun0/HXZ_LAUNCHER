@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import yauzl from 'yauzl';
 import {inside,noLinks} from '../packages/engine/core/io.mjs';
 import {MetadataReader} from '../packages/engine/core/mod-risks.mjs';
+import {questionText} from './assistant-facts.mjs';
 
 const modId=/^[a-z][a-z0-9_-]{1,63}$/;
 const langKey=/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,119}$/;
@@ -11,7 +12,8 @@ const maxJar=256*1024**2;
 function phrase(value){
   if(typeof value!=='string'||value.length>96||!/[\p{L}\p{N}]/u.test(value)||
     /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069<>@\\]|https?:|(?:token|secret|password)\s*[:=]|\bsk-[\w-]{8,}|[A-Za-z0-9+/_=-]{48,}/i.test(value))return '';
-  return value.trim();
+  const text=value.trim();
+  return questionText(text)===text?text:'';
 }
 async function entryJSON(zip,entry,limit,budget){
   if(!entry||entry.uncompressedSize>limit||entry.compressedSize>limit||entry.uncompressedSize>budget.bytes||
