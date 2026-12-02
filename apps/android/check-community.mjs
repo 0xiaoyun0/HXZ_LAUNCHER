@@ -141,6 +141,11 @@ try{
   assert.equal(await page.locator('.town-server-mark svg').count(),3);
   for(const [width,height] of [[320,720],[360,800],[412,915],[800,420]]){
     await page.setViewportSize({width,height});
+    const indicator=await page.locator('.town-nav').evaluate(bar=>{
+      const center=el=>{const r=el.getBoundingClientRect();return r.left+r.width/2;};
+      return center(bar.querySelector('.town-nav-track b'))-center(bar.querySelector('a[aria-current=page]'));
+    });
+    assert.ok(Math.abs(indicator)<=2,'Android active navigation indicator at '+width+'×'+height+' is offset by '+indicator);
     const fits=await page.evaluate(()=>{
       const el=document.querySelector('.town-bar'),items=[...el.children].map(c=>c.getBoundingClientRect());
       const tabs=document.querySelector('nav[aria-label="社区导航"]'),title=document.querySelector('.town-lobby h1');

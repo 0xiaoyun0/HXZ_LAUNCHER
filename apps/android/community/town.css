@@ -73,7 +73,7 @@ html, body, #root { height: 100%; min-width: 0; margin: 0; }
 .town-nav-track { position:absolute; z-index:0; pointer-events:none; top:0; bottom:0; left:var(--nav-gutter); right:var(--nav-gutter); }
 .town-nav-track i { display:grid; place-items:center; width:calc(100% / var(--tab-count)); height:100%; transform:translateX(calc(var(--tab-index) * 100%)); }
 .town-nav-track b { width:calc(100% - .3rem); height:2.35rem; border-radius:1rem; background:var(--town-tint); }
-.town-nav-top { justify-self:center; width:100%; max-width:26rem; }
+.town-bar .town-nav-top { display:grid; gap:0; justify-self:center; justify-content:stretch; width:100%; max-width:26rem; padding-inline:var(--nav-gutter); }
 .town-shell .town-nav-bottom { --nav-gutter:max(.5rem,env(safe-area-inset-left),env(safe-area-inset-right)); border-top:1px solid var(--town-line); background:var(--town-card); padding-bottom:env(safe-area-inset-bottom); }
 .town-nav-bottom a { flex-direction:column; gap:.13rem; padding:.35rem .16rem .4rem; min-height:3.65rem; font-size:.73rem; }
 .town-nav-bottom .town-nav-icon { width:3.3rem; height:1.72rem; }
