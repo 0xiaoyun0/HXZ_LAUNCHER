@@ -1,0 +1,84 @@
+name: Maintenance checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/maintenance-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  application:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/linking/package-lock.json
+            apps/community-server/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix apps/community-server
+      - run: npm run version:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:engine
+      - run: npm run test:community
+      - run: npm run website:build
+      - run: npm run test:website
+      - run: npm run test:android:policies
+      - run: npm run android:prepare
+      - run: npm run test:android:community
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ia32]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Select JDK 17 for the local game fixture
+        run: |
+          "JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV
+      - if: matrix.arch == 'ia32'
+        run: rustup target add i686-pc-windows-msvc
+      - if: matrix.arch == 'x64'
+        run: npm run desktop:build
+      - if: matrix.arch == 'ia32'
+        run: npm run desktop:build:ia32
+      - if: matrix.arch == 'x64'
+        run: npm run test:native
+      - if: matrix.arch == 'x64'
+        run: npm run test:desktop:layout
+      - name: Build and exercise the installer
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          $env:MAKENSIS = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path -LiteralPath $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          $flags = @()
+          if ($env:TARGET_ARCH -eq 'ia32') { $flags = @('--ia32') }
+          node scripts/package-desktop.mjs --installer @flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-installed-modules.mjs @flags
