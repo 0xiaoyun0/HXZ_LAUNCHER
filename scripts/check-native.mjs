@@ -50,8 +50,14 @@ if(withAccount){
  fixture=await communityFixture(home,dist,title);
  exe=fixture.exe;
 }
-const jdk=path.join(process.env.ProgramFiles||'C:/Program Files','Java/jdk-17/bin/java.exe');
-const javaPath=await fs.access(jdk).then(()=>jdk,()=>'');
+const javaHomes=[process.env.JAVA_HOME,path.join(process.env.ProgramFiles||'C:/Program Files','Java/jdk-17')].filter(Boolean);
+let javaPath='';
+for(const dir of javaHomes){
+ const candidate=path.join(dir,'bin','java.exe');
+ const tools=['java','javac','jar'].map(name=>path.join(dir,'bin',name+'.exe'));
+ if(await Promise.all(tools.map(tool=>fs.access(tool))).then(()=>true,()=>false)){javaPath=candidate;break;}
+}
+if(fixture&&!javaPath)throw Error('原生验收需要 JDK 17 或更高版本。请将 JAVA_HOME 指向含 java、javac 和 jar 的 JDK 目录。');
 {
  const {communityExtension}=await import('../engine/community-extension.mjs');
  const catalog=JSON.parse(await fs.readFile('.runtime/official-extensions.json','utf8'));
@@ -109,7 +115,12 @@ try {
    await page.getByRole('button',{name:'登录账号',exact:true}).click();await fixture.login(page);
    await checkPlayerSurfaces(page,native,capture,fixture.url);
    await checkMicroInteractions(page,native,capture);
-   if(!motionOnly){const {verifyDesktopLayout}=await import('./desktop-layout.mjs');await verifyDesktopLayout(page,native,artifacts);}
+   if(!motionOnly){
+     const {verifyDesktopLayout}=await import('./desktop-layout.mjs');
+     const {checkInstanceDrawer}=await import('./check-instance-drawer.mjs');
+     await verifyDesktopLayout(page,native,artifacts);
+     await checkInstanceDrawer(page,artifacts);
+   }
  }else{
    const nav=page.getByRole('navigation',{name:'主导航'});
    await page.getByRole('heading',{name:'启动游戏',exact:true}).waitFor({timeout:40000});

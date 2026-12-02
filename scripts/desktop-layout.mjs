@@ -11,7 +11,8 @@ const routes=[
   ['/workshop','.standard-page'],['/workshop/install','.desktop-panel'],['/workshop/addons','.resource-browser'],
   ['/workshop/sources','.standard-page'],['/workshop/blueprints','.preference-section'],['/music','.player-now'],
   ['/arcade','.game-catalog-grid'],['/arcade/play/runner','.canvas-stage'],['/community/ranking','.points-ranking'],
-  ['/community/arcade/board/gomoku','.strategy-board'],['/community/arcade/social/werewolf','.wolf-layout'],['/community/arcade/coop/tanks','.coop-mode-toolbar'],
+  ['/community/arcade/board/gomoku','.strategy-board'],['/community/arcade/board/xiangqi','.strategy-board'],['/community/arcade/board/chess','.strategy-board'],
+  ['/community/arcade/social/werewolf','.wolf-layout'],['/community/arcade/coop/tanks','.coop-mode-toolbar'],['/community/trades','.hub-page'],
   ['/playtime','.playtime-summary'],['/playtime?date=2025-01-01','.panel-value'],['/account','.preference-section'],['/check','.check-list'],['/support','.feedback-center'],
   ['/updates','.launcher-updates'],['/points','.preference-section'],['/settings','.memory-setting'],['/settings?section=appearance','input[aria-label="界面字号"]'],
   ['/settings?section=appearance&panel=surface','.design-options'],['/settings?section=appearance&panel=wallpaper','.wallpaper-modes'],
@@ -378,7 +379,11 @@ export async function verifyDesktopLayout(page,native,directory){
         await page.screenshot({path:path.join(output,name+'-'+width+'-'+font+'.png'),animations:'disabled'});
       }
     }
-    for(const [route,control] of [['/','实例配置'],['/','卡片'],['/community/playtime','每周时长榜']]){
+    const dialogEntries=[
+      ['/','实例配置'],['/','卡片'],['/','搜索实例或功能'],
+      ['/multiplayer','连接方式与旧版邀请'],['/community','全部栏目'],['/community/playtime','每周时长榜']
+    ];
+    for(const [route,control] of dialogEntries){
       await visit(page,route);
       const dialog=page.getByRole('dialog');
       const record={control,width,height,font,theme,skin,issues:[]};
@@ -392,6 +397,11 @@ export async function verifyDesktopLayout(page,native,directory){
           if(el.scrollWidth>el.clientWidth+2||!el.contains(document.activeElement))issues.push('弹窗横向溢出或焦点仍在背景');
           return issues;
         });
+        if(control!=='搜索实例或功能'){
+          await page.keyboard.press('Control+k');
+          assert.equal(await page.getByRole('dialog',{name:'搜索启动器'}).count(),0,'全局搜索不应抢占其他弹窗的键盘焦点');
+          assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement)),'焦点应停留在当前弹窗');
+        }
         const body=dialog.locator('.dialog-scroll,.modal-body:not(:has(.dialog-scroll))');
         for(const end of [false,true]){
           await body.evaluate((el,end)=>{el.scrollTop=end?el.scrollHeight:0;},end);
@@ -413,6 +423,12 @@ export async function verifyDesktopLayout(page,native,directory){
         await body.evaluate(el=>{el.scrollTop=0;});
         if(width===780&&font===22)await page.screenshot({path:path.join(output,control+'-780-22.png'),animations:'disabled'});
         if(width===780&&font===22&&control==='实例配置'){
+          const advanced=dialog.getByRole('button',{name:'高级 JVM 参数',exact:true});
+          await advanced.click();
+          const nested=page.getByRole('dialog',{name:'高级 JVM 参数',exact:true});
+          await nested.waitFor();
+          await page.keyboard.press('Escape');await nested.waitFor({state:'hidden'});
+          assert.ok(await advanced.evaluate(el=>el===document.activeElement),'关闭子弹窗后应回到原操作');
           const field=dialog.getByRole('spinbutton',{name:'窗口宽度'}),save=dialog.getByRole('button',{name:'保存配置'});
           const previous=await field.inputValue(),updated=String(Number(previous)+2);
           for(const value of [updated,previous]){
@@ -421,6 +437,19 @@ export async function verifyDesktopLayout(page,native,directory){
             await page.getByRole('button',{name:control,exact:true}).click();
             assert.equal(await field.inputValue(),value);
           }
+        }
+        if(width===780&&font===22&&control==='搜索实例或功能'){
+          const fits=await dialog.evaluate(el=>{
+            const heading=el.querySelector('header h2'),original=heading.textContent;
+            try{
+              heading.textContent='community-resource-'.repeat(48);
+              const bounds=el.getBoundingClientRect(),close=el.querySelector('header button').getBoundingClientRect();
+              return close.right<=bounds.right&&heading.scrollWidth<=heading.clientWidth+1&&el.querySelector('.modal-body').clientHeight>40;
+            }finally{heading.textContent=original;}
+          });
+          assert.ok(fits,'长资源名应换行并保留关闭键和内容区域');
+          await page.keyboard.press('Control+k');
+          await dialog.waitFor({state:'hidden'});
         }
       }catch(e){record.issues.push('无法检查弹窗 '+control+' '+e.message);}
       await page.keyboard.press('Escape');
@@ -436,6 +465,14 @@ export async function verifyDesktopLayout(page,native,directory){
     await visit(page,'/');
     await page.locator('.resume-panel .launch-primary').waitFor();
     assert.deepEqual(await page.evaluate(homeGeometry),firstHome,'访问其他核心和插件页面后，首页几何尺寸必须一致');
+    const taskButton=page.getByRole('button',{name:'任务与日志',exact:true});
+    const tasks=page.getByRole('dialog',{name:'安装进度与日志'}),search=tasks.getByPlaceholder('查找步骤、文件或错误');
+    await taskButton.click();await search.fill('layout-check');
+    await tasks.getByRole('button',{name:'收起任务'}).click();await tasks.waitFor({state:'hidden'});
+    await taskButton.click();assert.equal(await search.inputValue(),'layout-check','重开日志抽屉应保留过滤词');
+    await page.keyboard.press('Control+k');assert.equal(await page.getByRole('dialog',{name:'搜索启动器'}).count(),0);
+    await search.fill('');await tasks.getByRole('button',{name:'收起任务'}).click();
+    console.log('原生布局已检查',width+'×'+height,'字号',font,'累计问题',failures.length);
   }
   await fs.writeFile(path.join(output,'results.json'),JSON.stringify(observations,null,2));
   await fs.writeFile(path.join(output,'dialogs.json'),JSON.stringify(overlays,null,2));

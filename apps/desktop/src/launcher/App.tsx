@@ -120,7 +120,18 @@ function Frame(){
    update();document.addEventListener('visibilitychange',update);
    return()=>{document.removeEventListener('visibilitychange',update);document.documentElement.removeAttribute('data-motion-paused');};
  },[asleep]);
- useEffect(()=>{void perform(reload);const onKey=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setFinder(v=>!v);}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[]);
+ useEffect(()=>{
+   void perform(reload);
+   function onKey(event:KeyboardEvent){
+     if(!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='k'||event.isComposing)return;
+     event.preventDefault();
+     if(event.repeat)return;
+     const dialog=document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="alertdialog"]:not([data-state="closed"])');
+     setFinder(open=>!open&&!dialog);
+   }
+   window.addEventListener('keydown',onKey);
+   return()=>window.removeEventListener('keydown',onKey);
+ },[]);
  useEffect(()=>{main.current?.scrollTo(0,0);},[location.pathname]);
  useEffect(()=>{if(!desktop)return;const take=()=>{void invoke('lobby.invitation.take').then(url=>{if(url){ui.roomInvite=url;navigate('/multiplayer');}}).catch(()=>{});};take();return window.launcher?.subscribe(e=>{if(e.type==='open-workspace'){
       if(e.entry==='lite'&&!isLitePage(location.pathname))navigate('/lite',{replace:true,state:{desktopEntry:true}});

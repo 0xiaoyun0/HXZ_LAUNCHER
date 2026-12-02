@@ -139,9 +139,25 @@ export async function communityFixture(temp, dist, title) {
     },
     async prepareJava(gameRoot,id,javaPath){
       const dir=path.join(temp,'java-fixture');await fs.mkdir(dir,{recursive:true});
-      const source='import java.nio.file.*; public class LocalClient { public static void premain(String args) {} public static void main(String[] args) throws Exception { Files.writeString(Path.of("client-started.txt"),String.join(" ", java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream().filter(v -> v.startsWith("-Xmx")).toList())+" "+Runtime.getRuntime().maxMemory()); System.out.println("LOCAL_CLIENT_READY"); Thread.sleep(60000); } }';
+      const source=`import java.nio.file.Files;
+import java.nio.file.Path;
+import java.lang.management.ManagementFactory;
+import java.util.stream.Collectors;
+
+public class LocalClient {
+  public static void premain(String args) {}
+
+  public static void main(String[] args) throws Exception {
+    String heapArgs = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+        .filter(value -> value.startsWith("-Xmx"))
+        .collect(Collectors.joining(" "));
+    Files.writeString(Path.of("client-started.txt"), heapArgs + " " + Runtime.getRuntime().maxMemory());
+    System.out.println("LOCAL_CLIENT_READY");
+    Thread.sleep(180000);
+  }
+}`;
       await fs.writeFile(path.join(dir,'LocalClient.java'),source);await fs.writeFile(path.join(dir,'mf'),'Manifest-Version: 1.0\nPremain-Class: LocalClient\n\n');
-      for(const [tool,args] of [['javac',['LocalClient.java']],['jar',['cfm','local.jar','mf','LocalClient.class']]]){
+      for(const [tool,args] of [['javac',['--release','17','LocalClient.java']],['jar',['cfm','local.jar','mf','LocalClient.class']]]){
         const run=spawnSync(path.join(path.dirname(javaPath),tool+'.exe'),args,{cwd:dir,windowsHide:true,encoding:'utf8'});
         if(run.error)throw run.error;assert.equal(run.status,0,run.stderr);
       }

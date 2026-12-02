@@ -48,7 +48,10 @@
 .launcher-content .instance-toolbar>label>input {padding:0;height:auto;align-self:stretch}
 .modal {padding-block-end:var(--inset-dialog)}
 .modal>header,.modal>.modal-body {padding:var(--inset-dialog)}
-.modal>header {padding-block:var(--inset-row)}
+.modal>header {padding-block:var(--inset-row);gap:var(--inset-group)}
+.modal>header>div {min-inline-size:0;max-block-size:25dvh;overflow:auto;overflow-wrap:anywhere}
+.modal>header>.icon-button {flex:none}
+.modal-body {overflow-wrap:anywhere;scroll-padding-block:var(--inset-dialog)}
 .modal>.modal-body {padding-block-end:0}
 .modal>.modal-body:has(>.dialog-sections) {display:flex;flex-direction:column;overflow:hidden;padding:0}
 .dialog-sections {display:flex;flex-direction:column;min-height:0}
