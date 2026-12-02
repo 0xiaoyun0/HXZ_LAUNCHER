@@ -6,11 +6,15 @@ import {pipeline} from 'node:stream/promises';
 import yazl from 'yazl';
 import {filesUnder} from './archive.mjs';
 import {RELEASE_ROOT} from '../packages/engine/core/update-sources.mjs';
+import {publishedAssets} from './published-extension-assets.mjs';
 import './ensure-linking.mjs';
 
 const {version}=JSON.parse(await fs.readFile('package.json','utf8'));
 const ui=path.resolve('apps/desktop/dist'),manifestPath=path.join(ui,'.vite/manifest.json');
 const modules=JSON.parse(await fs.readFile(manifestPath,'utf8'));
+const pin=await fs.readFile(new URL('./published-extensions/'+version+'.json', import.meta.url),'utf8')
+  .then(JSON.parse).catch(error=>{if(error.code!=='ENOENT')throw error;});
+const compat=publishedAssets(pin,new Set(Object.values(modules).flatMap(chunk=>[chunk.file,...chunk.css||[],...chunk.assets||[]])));
 function closure(entry){
   const visited=new Set(),files=new Set();
   function visit(key){
@@ -39,14 +43,20 @@ for(const [id,label,source] of [
   const name='HXZ-'+label+'-Plugin-'+version+'.zip';
   const zip=new yazl.ZipFile(),temp=path.join(out,name+'.tmp'),written=pipeline(zip.outputStream,createWriteStream(temp));
   const files={};
-  for(const [relative,sourceFile] of [...payload].sort(([a],[b])=>a<b?-1:a>b?1:0)){
-    const data=await fs.readFile(sourceFile);
+  const entries=[...payload].map(([file,sourceFile])=>[compat.filename(file),sourceFile]);
+  for(const [relative,sourceFile] of entries.sort(([a],[b])=>a<b?-1:a>b?1:0)){
+    const data=compat.content(relative,await fs.readFile(sourceFile));
     files[relative]=createHash('sha256').update(data).digest('hex');
     zip.addBuffer(data,relative,{mtime:new Date('2000-01-01T00:00:00Z'),mode:0o100644});
   }
   zip.end();await written;
   const hash=createHash('sha256');for await(const bytes of createReadStream(temp))hash.update(bytes);
-  const definition={version,name,entry:entry.file,css:entry.css||[],size:(await fs.stat(temp)).size,sha256:hash.digest('hex'),url:RELEASE_ROOT+'/download/v'+version+'/'+name,files};
+  const sha256=hash.digest('hex'),size=(await fs.stat(temp)).size;
+  if(pin && (sha256!==pin.archives[id]?.sha256 || name!==pin.archives[id].name || size!==pin.archives[id].size)){
+    await fs.rm(temp);
+    throw Error(name+' 与已发布附件的 SHA-256 不一致。请检查插件和共享接口变更，或使用新版本发布。');
+  }
+  const definition={version,name,entry:compat.filename(entry.file),css:(entry.css||[]).map(compat.filename),size,sha256,url:RELEASE_ROOT+'/download/v'+version+'/'+name,files};
   await fs.rename(temp,path.join(out,name));
   catalog[id]=definition;
   console.log(id+' · '+name+' · '+definition.size+' 字节');
@@ -54,4 +64,5 @@ for(const [id,label,source] of [
 await fs.writeFile('.runtime/community-extension.json',JSON.stringify(catalog.community));
 await fs.writeFile('.runtime/official-extensions.json',JSON.stringify(catalog));
 for(const file of removeFromBase)await fs.unlink(path.join(ui,file));
+await compat.forwardCore(ui,core);
 await fs.unlink(manifestPath);

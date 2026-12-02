@@ -81,7 +81,7 @@ export function gameCrashIssue(cause = '', exitCode) {
 export function playerError(value, operation = '') {
   const area = scope(operation || value?.operation);
   const raw = [value?.message ?? value, value?.cause?.message, value?.code, value?.status].filter(Boolean).join(' ').slice(0,16000);
-  if (operation === 'game.crash') return gameCrashIssue(raw);
+  if (operation === 'game.crash') return gameCrashIssue(raw,value?.code);
   const has = pattern => pattern.test(raw);
   const skin = ['skin','account'].includes(area) || has(/皮肤站|yggdrasil|authserver/i);
   const download = ['install','pack'].includes(area) || has(/下载|HXZUP|镜像/);
