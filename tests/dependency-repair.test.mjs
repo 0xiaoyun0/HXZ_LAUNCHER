@@ -6,6 +6,7 @@ import path from 'node:path';
 import {buffer} from 'node:stream/consumers';
 import yazl from 'yazl';
 import {createDependencyRepair} from '../engine/dependency-repair.mjs';
+import {launcherAssistant} from '../engine/assistant.mjs';
 
 const id='survival',toml='META-INF/neoforge.mods.toml';
 const mod=(id,version)=>`[[mods]]\nmodId='${id}'\nversion='${version}'\n`;
@@ -27,7 +28,7 @@ async function fixture(t,inject={}){
     versions:async()=>[release],install:async()=>assert.fail('unexpected installation'),...inject});
   const find=async kind=>{const view=await api.inspect({id});return view.risks.find(r=>r.kind===kind);};
   const choose=async kind=>api.candidates({id,riskId:(await find(kind)).id});
-  return {api,dir,id,write,find,choose,state,settings};
+  return {api,dir,id,write,find,choose,state,settings,data};
 }
 
 test('install choices belong to a current instance and to an explicitly offered project and version',async t=>{
@@ -99,4 +100,54 @@ test('canceling shared search returns promptly, prevents a late ticket and leave
   assert.equal(f.api.cancel({id}).cancelled,true);
   await assert.rejects(query,/取消/);releaseSearch({hits:[project]});
   assert.equal((await f.find('missing-dependency')).dependencyId,'quest_core');
+});
+
+test('disabled repair permission rejects active and undo tickets, including revocation while waiting for the instance lock',async t=>{
+  let assistant,changeBeforeWrite=false;
+  const f=await fixture(t,{
+    authorize:async()=>{if(!(await assistant.permissions()).repairs)throw Error('本机修复权限已关闭');},
+    lock:async(_id,operation)=>{
+      if(changeBeforeWrite){changeBeforeWrite=false;await assistant.policy({permissions:{repairs:false}});}
+      return operation();
+    }
+  });
+  assistant=launcherAssistant({home:f.data});
+  const original=await jar(mod('quest_core','1.5')), filename='old.jar';
+  const active=path.join(f.dir,'mods',filename),disabled=path.join(f.dir,'.hxz-disabled','mods',filename);
+  await f.write('mods/'+filename,original);await f.write('mods/new.jar',await jar(mod('quest_core','2.2')));
+  const pick=async()=>(await f.choose('duplicate-mod')).options.find(o=>o.filename===filename).token;
+  const first=await pick();
+  await assistant.policy({permissions:{repairs:false}});
+  await assert.rejects(f.api.apply({id,token:first}),/权限已关闭/);
+  assert.deepEqual(await fs.readFile(active),original);await assert.rejects(fs.stat(disabled),{code:'ENOENT'});
+  await assistant.policy({permissions:{repairs:true}});
+  changeBeforeWrite=true;
+  await assert.rejects(f.api.apply({id,token:await pick()}),/权限已关闭/);
+  assert.deepEqual(await fs.readFile(active),original);await assert.rejects(fs.stat(disabled),{code:'ENOENT'});
+  await assistant.policy({permissions:{repairs:true}});
+  const stopped=await f.api.apply({id,token:await pick()});assert.equal(stopped.status,'applied');
+  await assistant.policy({permissions:{repairs:false}});
+  await assert.rejects(f.api.undo({id,token:stopped.undoToken}),/权限已关闭/);
+  await assert.rejects(fs.stat(active),{code:'ENOENT'});assert.deepEqual(await fs.readFile(disabled),original);
+  await assistant.policy({permissions:{repairs:true}});
+  changeBeforeWrite=true;
+  await assert.rejects(f.api.undo({id,token:stopped.undoToken}),/权限已关闭/);
+  await assert.rejects(fs.stat(active),{code:'ENOENT'});assert.deepEqual(await fs.readFile(disabled),original);
+});
+
+test('revoking local repair permission during a pending install prevents the verified candidate from being activated',async t=>{
+  let assistant,publish=0;
+  const f=await fixture(t,{
+    authorize:async()=>{if(!(await assistant.permissions()).repairs)throw Error('本机修复权限已关闭');},
+    install:async({revalidate})=>{
+      await assistant.policy({permissions:{repairs:false}});
+      await revalidate();
+      publish++;
+    }
+  });
+  assistant=launcherAssistant({home:f.data});
+  const {options}=await f.choose('missing-dependency');
+  await assert.rejects(f.api.apply({id,token:options[0].token}),/权限已关闭/);
+  assert.equal(publish,0);assert.deepEqual(await fs.readdir(path.join(f.dir,'mods')),['book.jar']);
+  assert.ok(await f.find('missing-dependency'));
 });

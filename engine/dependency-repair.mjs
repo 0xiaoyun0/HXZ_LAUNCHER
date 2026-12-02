@@ -47,7 +47,7 @@ function indexFile(release){
 }
 const guidance='请在这个实例的模组管理中核对现有文件，选择保留的版本。';
 
-export function createDependencyRepair({data,snapshot,lock,install,search=searchMods,versions=modVersions,now=Date.now}){
+export function createDependencyRepair({data,snapshot,lock,install,authorize=async()=>{},search=searchMods,versions=modVersions,now=Date.now}){
   const tickets=new Map(),working=new Map();
   async function context(id){
     const state=await snapshot(),settings=state.settings,game=state.instances?.find(i=>i.id===id);
@@ -166,6 +166,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
     catch{return response({...c,risks:[],incomplete:true},status,message+' 请重新打开实例预检。',extra);}
   }
   async function apply(id,token,undo,signal){
+    await authorize();
     const saved=ticketFor(id,token,undo);
     return lock(id,async()=>{
       const c=await context(id);bound(c,saved);signal.throwIfAborted();
@@ -175,6 +176,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
         if(await hash(item.file,'sha512')!==saved.digest||await activeState(c.paths.active)!==saved.active)
           return response(c,'manage','停用后的文件或启用列表已经改变。'+guidance);
         signal.throwIfAborted();
+        await authorize();signal.throwIfAborted();
         await toggleInstanceFile(c.settings,id,'mods',saved.key);tickets.delete(token);
         return after(c,'restored','已恢复刚才停用的模组。');
       }
@@ -187,6 +189,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
         const [digest,active]=await Promise.all([hash(item.file,'sha512'),activeState(c.paths.active,item.name)]);
         if(digest!==saved.digest||stamp((await resolveEntry(c.paths,saved.key)).stat)!==saved.stamp)throw Error('所选文件已改变，请重新选择');
         signal.throwIfAborted();
+        await authorize();signal.throwIfAborted();
         await toggleInstanceFile(c.settings,id,'mods',saved.key);tickets.delete(token);
         const undoToken=issue(c,null,{kind:'undo',key:'disabled/'+item.name,digest,active},30*60_000);
         return after(c,'applied','已停用 '+item.name+'。',{undoToken});
@@ -196,6 +199,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
         signal.throwIfAborted();const fresh=await context(id);bound(fresh,saved);
         if(fresh.incomplete||!fresh.risks.some(r=>r.id===risk.id))
           throw Object.assign(Error('依赖或实例内容已改变，请重新检查。'),{code:'MOD_REPAIR_MANAGE'});
+        await authorize();
         signal.throwIfAborted();
       };
       try{

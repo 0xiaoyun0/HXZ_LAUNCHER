@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
 import {useLocation} from 'react-router-dom';
 import {invoke} from '../model';
-import {AssistantEntry,type AssistantStatus,type GuideTopic} from './Assistant';
+import {AssistantEntry,type AssistantStatus,type AssistantPolicy,type GuideTopic} from './Assistant';
 import {ChoiceGroup} from './ChoiceControls';
 import {SettingsSection} from './SettingsSection';
 
@@ -12,7 +12,8 @@ export function AssistantSettings(){
   const [pending,setPending]=useState(true),[feedback,setFeedback]=useState(''),[error,setError]=useState('');
   const [confirmClear,setConfirmClear]=useState(false);
   const [topic,setTopic]=useState<GuideTopic>('memory'),[question,setQuestion]=useState('');
-  const input=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
+  const input=useRef<HTMLInputElement>(null),logsInput=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
+  const [policyFeedback,setPolicyFeedback]=useState(''),[policyFailure,setPolicyFailure]=useState('');
   const adopt=useCallback((data:AssistantStatus)=>{
     setStatus(data);setEndpoint(data.endpoint);setModel(data.model);
   },[]);
@@ -27,7 +28,8 @@ export function AssistantSettings(){
   useEffect(()=>{const field=input.current;return()=>{if(field)field.value='';};},[!!status]);
   useEffect(()=>{
     if(status&&location.state?.focusAssistantKey)input.current?.focus();
-  },[!!status,location.key,location.state?.focusAssistantKey]);
+    if(status&&location.state?.focusAssistantPolicy)logsInput.current?.focus();
+  },[!!status,location.key,location.state?.focusAssistantKey,location.state?.focusAssistantPolicy]);
   const newService=!!status&&endpoint.trim()!==status.endpoint;
   async function persist(forget=false){
     if((!status&&!forget)||saving.current)return;
@@ -43,7 +45,7 @@ export function AssistantSettings(){
       const data=forget?await invoke<AssistantStatus>('assistant.forget'):
         await invoke<AssistantStatus>('assistant.save',{endpoint:endpoint.trim(),model:model.trim(),...(key?{key}:{})});
       if(token!==generation.current)return;
-      adopt(data);setFeedback(forget?'密钥已移除，服务地址和模型已恢复默认。':'AI 服务设置已保存。');
+      adopt(data);setFeedback(forget?'密钥已移除，服务地址和模型已恢复默认，自动崩溃分析已关闭。':'AI 服务设置已保存。');
     }catch(e){
       if(token===generation.current){
         const message=(e as Error).message;
@@ -52,6 +54,16 @@ export function AssistantSettings(){
     }finally{if(token===generation.current){saving.current=false;setPending(false);}}
   }
   function submit(event:FormEvent){event.preventDefault();void persist();}
+  async function policy(patch:{permissions?:Partial<AssistantPolicy['permissions']>;limits?:Partial<AssistantPolicy['limits']>}){
+    if(!status||saving.current)return;
+    const token=++generation.current;saving.current=true;setPending(true);setPolicyFailure('');setPolicyFeedback('');
+    try{
+      const updated=await invoke<AssistantStatus>('assistant.policy',patch);
+      if(token===generation.current){setStatus(updated);setPolicyFeedback('权限与用量设置已保存。');}
+    }catch(e){if(token===generation.current)setPolicyFailure((e as Error).message);}
+    finally{if(token===generation.current){saving.current=false;setPending(false);}}
+  }
+  const permissions=status?.permissions,limits=status?.limits;
   return <>
     <SettingsSection title="AI 服务">
       <form className="assistant-form" onSubmit={submit} autoComplete="off">
@@ -64,7 +76,7 @@ export function AssistantSettings(){
           </div>
           <label className="assistant-field"><span>API 密钥</span><input type="password" ref={input} autoComplete="new-password" spellCheck={false}
             disabled={pending} required={!status.hasKey||newService} placeholder={newService?'请输入新服务的密钥':status.hasKey?'已保存，留空以继续使用':'输入服务商提供的密钥'}/></label>
-          <p className="assistant-note">支持兼容 Chat Completions 的服务。每次发送前都可以查看资料和接收地址。</p>
+          <p className="assistant-note">支持兼容 Chat Completions 的服务。手动咨询时可以先预览资料和接收地址。</p>
           <div className="assistant-actions"><button className="launch-primary" type="submit" disabled={pending}>保存配置</button>
             {status.hasKey&&!confirmClear&&<button className="small-action" type="button" disabled={pending} onClick={()=>setConfirmClear(true)}>清除服务配置</button>}</div>
         </>}
@@ -73,12 +85,32 @@ export function AssistantSettings(){
         {feedback&&<p className="assistant-note" role="status">{feedback}</p>}
         {!status&&!pending&&<div className="assistant-actions"><button className="small-action" type="button" onClick={read}>重新读取设置</button>
           {!confirmClear&&<button className="small-action" type="button" onClick={()=>setConfirmClear(true)}>清除无法读取的配置</button>}</div>}
-        {confirmClear&&<div className="assistant-actions"><p className="assistant-note">移除此设备上的密钥，并恢复默认服务地址和模型？</p>
+        {confirmClear&&<div className="assistant-actions"><p className="assistant-note">移除此设备上的密钥、恢复默认服务地址和模型，并关闭自动崩溃分析？</p>
           <button className="small-action" type="button" onClick={()=>setConfirmClear(false)}>保留配置</button>
           <button className="small-action" type="button" onClick={()=>persist(true)}>确认清除</button></div>}
       </form>
     </SettingsSection>
-    <SettingsSection title="查询启动器资料">
+    {permissions&&limits&&<SettingsSection title="权限与用量"><div className="assistant-guide">
+      <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={permissions.autoCrash}
+        onChange={e=>policy({permissions:{autoCrash:e.target.checked}})}/><span><strong>游戏崩溃后自动分析</strong>
+        <small>开启后，启动器可直接将崩溃摘要发送给已配置的模型服务。每次只请求一次，服务商可能按用量收费。失败后可手动重试。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" ref={logsInput} disabled={pending} checked={permissions.logs}
+        onChange={e=>policy({permissions:{logs:e.target.checked}})}/><span><strong>允许在助手内查阅诊断日志</strong>
+        <small>可预览脱敏页，再选定发送范围。手动授权模型查阅日志时，最多追加两次模型请求。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" disabled={pending||!permissions.logs||!permissions.autoCrash} checked={permissions.autoCrash&&permissions.logs&&permissions.autoCrashLogs}
+        onChange={e=>policy({permissions:{autoCrashLogs:e.target.checked}})}/><span><strong>自动分析时附上本次崩溃日志片段</strong>
+        <small>需同时开启自动分析和诊断日志访问。每次仅随摘要附上一小段相关日志。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={permissions.repairs}
+        onChange={e=>policy({permissions:{repairs:e.target.checked}})}/><span><strong>允许确认后修复模组依赖</strong>
+        <small>在本机核对文件或候选版本，确认后再更改。无需 AI 密钥。</small></span></label>
+      <div className="assistant-field"><strong>每日自动分析上限</strong><ChoiceGroup label="每日自动分析上限" disabled={pending} value={String(limits.dailyAuto)}
+        options={[[ '1','1 次'],['3','3 次'],['5','5 次']]} onChange={v=>policy({limits:{dailyAuto:Number(v)}})}/></div>
+      <div className="assistant-field"><strong>每次请求的最大输出</strong><ChoiceGroup label="每次请求的最大输出" disabled={pending} value={String(limits.maxOutput)}
+        options={[[ '256','256 token'],['512','512 token'],['1024','1024 token']]} onChange={v=>policy({limits:{maxOutput:Number(v)}})}/></div>
+      {policyFeedback&&<p role="status" className="assistant-note">{policyFeedback}</p>}
+      {policyFailure&&<p role="alert" className="inline-error">{policyFailure}</p>}
+    </div></SettingsSection>}
+    <SettingsSection title="手动排查与资料查询">
       <div className="assistant-guide">
         <ChoiceGroup label="资料主题" value={topic} options={[[ 'memory','内存与 Java'],['mods','模组兼容'],['updates','下载与更新']]}
           onChange={value=>setTopic(value as GuideTopic)}/>

@@ -266,6 +266,11 @@ export async function createServices({
     logs = [],
     community = null;
   let lastCrash=null;
+  let logNumber=0, logUpdated=0, logGeneration=randomUUID(), taskInstance='', phaseBusy=false, firstTaskLine=0, failedTask=null, currentFailed=false;
+  function resetTaskLogs(id=''){
+    logs=[];logGeneration=randomUUID();taskInstance=id;phaseBusy=false;firstTaskLine=logNumber;currentFailed=false;
+    emit({type:'logs-reset'});
+  }
   const errorReporter=await createErrorReporter({data,version,enabled:()=>settings.autoReportErrors!==false,send:async event=>{let identity;try{if(settings.selectedAccount)identity=await actions['community.connect']({});}catch{}return remoteJSON(endpoint(settings.communityUrl)+'/api/error-reports',{method:'POST',headers:{'Content-Type':'application/json',...(identity?.token?{Authorization:'Bearer '+identity.token}:{})},body:JSON.stringify(event),signal:AbortSignal.timeout(8000)});}});
   // Profile writes share a queue so layout snapshots cannot replace a newer
   // favorite, account selection or installed-instance configuration.
@@ -302,6 +307,8 @@ export async function createServices({
       if (!part) continue;
       const value = part.slice(0, 12000);
       logs.push(value);
+      logNumber++;
+      logUpdated=Date.now();
       pendingLogs.push(value);
     }
     if (logs.length > 5000) logs.splice(0, logs.length - 5000);
@@ -460,10 +467,21 @@ export async function createServices({
   }
   let previousPhase = "", lastDetailLog=0;
   function phase(value) {
+    if(value.busy&&!phaseBusy){firstTaskLine=logNumber;phaseBusy=true;currentFailed=false;}
     if(value.busy && value.total && Date.now()-lastDetailLog>2000){lastDetailLog=Date.now();log(`[进度] ${value.phase||previousPhase} · ${value.completed||0}/${value.total} · 已接收 ${value.received||0} bytes`);for(const file of (value.activeFiles||[]).slice(0,4))log("[正在处理] "+file);}
     if (value.phase && value.phase !== previousPhase) {
       previousPhase = value.phase;
       log("[" + new Date().toLocaleTimeString() + "] " + value.phase);
+    }
+    if(value.busy===false){
+      currentFailed=!!(!value.cancelled&&(value.failed||value.failure||value.error));
+      if(currentFailed){
+        const count=Math.min(logs.length,logNumber-firstTaskLine);
+        failedTask={key:randomUUID(),modified:Date.now(),phase:value.phase||previousPhase,failed:true,
+          failure:String(value.failure||value.error||''),id:taskInstance,root:settings.gameRoot,
+          lines:[...(count?logs.slice(-count):[]),String(value.failure||value.error||value.phase||'')]};
+      }
+      phaseBusy=false;taskInstance='';
     }
     flushLogs();
     emit({ type: "task", ...value });
@@ -695,8 +713,7 @@ export async function createServices({
     const preparationStarted=Date.now();
     busy();
     if(sessions.hasInstance(id,settings.gameRoot))throw Error('此实例正在运行。请在实例维护中创建副本后多开，避免游戏文件和存档相互覆盖。');
-    logs = [];
-    emit({ type: "logs-reset" });
+    resetTaskLogs(id);
     const preset = (await presetCatalog.refresh()).find(p => p.id === id);
     if (preset && !preset.enabled) throw Error("管理员暂时关闭了此服务器入口");
     if (preset) {
@@ -946,7 +963,7 @@ export async function createServices({
     const request = installationRequest(input, pack);
     const controller = new AbortController();
     task = controller;
-    if(!continuation){logs = [];emit({ type: "logs-reset" });}
+    if(!continuation)resetTaskLogs(id);
     phase({ phase: "准备安装 " + id, busy: true });
     let job;
     try {
@@ -1220,7 +1237,7 @@ export async function createServices({
       }
       const file=path.join(dependencies,'downloads',info.sha256+(info.packageType==='modpack'?'.mrpack':'.zip')),controller=new AbortController(),world={archive:file,record:record.id,revision:record.revision,title:record.title,sha256:info.sha256};let pack=null;task=controller;
       try{
-        logs=[];emit({type:'logs-reset'});phase({phase:'下载社区世界',busy:true});
+        resetTaskLogs(id);phase({phase:'下载社区世界',busy:true});
         await downloadMeasured('下载社区世界',info.source,file,{sha256:info.sha256,maxSize:2*1024**3,signal:controller.signal});
         if(info.packageType==='modpack'){
           pack=await inspectPack(file);if(pack.minecraft!==info.version||pack.loader!==(info.loader||'')||info.loader&&pack.loaderVersion!==info.loaderVersion)throw Error('整合包清单与作者声明的版本不一致，请联系作者修正');
@@ -1266,8 +1283,7 @@ export async function createServices({
       busy();
       const controller = new AbortController();
       task = controller;
-      logs = [];
-      emit({ type: "logs-reset" });
+      resetTaskLogs();
       phase({ phase: "正在获取整合包", busy: true });
       try {
         const releases = await catalog.packVersions(input.project);
@@ -2333,6 +2349,18 @@ export async function createServices({
   };
   let exclusive = false;
   return {
+    async assistantLogContext(requested,mode){
+      const recent=mode==='task'?failedTask:null;
+      const root=settings.gameRoot;
+      const id=requested||(recent?(recent.root===root?recent.id:''):settings.selectedInstance);
+      let instance=null;
+      if(root&&typeof id==='string'&&id&&id.length<=255&&!/[\\/:\x00-\x1f]|[. ]$/.test(id)&&id!=='.'&&id!=='..'){
+        const marker=path.join(root,'versions',id,id+'.json');
+        try{await noLinks(marker);if((await fs.lstat(marker)).isFile())instance={id,isolated:settings.instanceSettings[id]?.isolated!==false};}catch{}
+      }
+      return {gameRoot:root,instance,task:{key:logGeneration,modified:logUpdated,revision:logNumber,failed:currentFailed,lines:logs},
+        failed:failedTask,crash:lastCrash,privateValues:[...secrets,id,settings.gameRoot,...accounts.flatMap(a=>[a.name,a.username,a.uuid,...(a.profiles||[]).map(p=>p.name)])].filter(Boolean)};
+    },
     async withModRepair(id,operation){
       if(exclusive||task)throw Error('请等待正在进行的实例操作完成');
       exclusive=true;
@@ -2391,7 +2419,10 @@ export async function createServices({
       if (owns) exclusive = true;
       try {
         // Finish already queued preference writes before capturing paths for a task.
-        if(owns)await settingsQueue.catch(()=>{});
+        if(owns){
+          await settingsQueue.catch(()=>{});
+          taskInstance=typeof input.instance==='string'?input.instance:typeof input.id==='string'?input.id:'';
+        }
         const mutatesProfile = ["settings.save", "cards.apply", "instance.presets", "instance.favorite", "instance.cover-placement",
           "instance.cover", "instance.restore", "instance.delete", "account.login", "account.profile", "account.remove"].includes(action);
         return await (mutatesProfile
@@ -2401,7 +2432,7 @@ export async function createServices({
         if(!action.startsWith('errors.')&&!/取消|请先登录|请等待/.test(error.message))await errorReporter.capture({message:error.message,detail:redactDiagnostic(error.stack||error.message,[...secrets]),context:{action,instance:input.id||''}}).catch(()=>{});
         throw error;
       } finally {
-        if (owns) exclusive = false;
+        if (owns){exclusive=false;taskInstance='';}
       }
     },
     dispose() {

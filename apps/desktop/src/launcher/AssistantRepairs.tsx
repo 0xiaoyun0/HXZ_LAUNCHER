@@ -17,18 +17,19 @@ function undosFor(id:string){
 }
 const canRepair=(risk:Risk)=>['missing-dependency','dependency-version','duplicate-mod','incompatible','declared-conflict'].includes(risk.kind||'');
 
-export function AssistantRepairs({target,manage,onChanged,onWriting}:{
-  target:LocalTarget;manage:()=>void;onChanged:()=>void;onWriting:(v:boolean)=>void;
+export function AssistantRepairs({target,manage,onChanged,onWriting,initialReview=false,riskIds}:{
+  target:LocalTarget;manage:()=>void;onChanged:()=>void;onWriting:(v:boolean)=>void;initialReview?:boolean;riskIds?:readonly string[];
 }){
   const {id}=target,group=useId();
   const [report,setReport]=useState<Inspection|null>(null),[index,setIndex]=useState(0);
   const [choices,setChoices]=useState<Choices|null>(null),[token,setToken]=useState('');
   const [operation,setOperation]=useState<Operation|null>(null),[cancelling,setCancelling]=useState(false);
   const [notice,setNotice]=useState(''),[error,setError]=useState(''),[undos,setUndos]=useState(()=>undosFor(id));
-  const sequence=useRef(0),active=useRef<Operation|null>(null),stopRequested=useRef(false);
+  const sequence=useRef(0),active=useRef<Operation|null>(null),stopRequested=useRef(false),reviewed=useRef(false);
   useEffect(()=>()=>{++sequence.current;if(active.current==='candidates'||active.current==='apply')
-    void invoke('instance.mod-repair.cancel',{id}).catch(()=>{});onWriting(false);},[id,onWriting]);
-  const risks=report?.risks.filter(canRepair)||[],risk=risks[index],name=report?.instance.name||target.name||id;
+    void invoke('instance.mod-repair.cancel',{id}).catch(()=>{});active.current=null;onWriting(false);},[id,onWriting]);
+  const visible=(risk:Risk)=>canRepair(risk)&&(!riskIds||riskIds.includes(risk.id));
+  const risks=report?.risks.filter(visible)||[],risk=risks[index],name=report?.instance.name||target.name||id;
   const selected=choices?.options.find(item=>item.token&&item.token===token);
   const scope=report?.shared?'共用此游戏目录的所有实例':'仅此实例';
   function clearChoices(){setChoices(null);setToken('');}
@@ -57,16 +58,27 @@ export function AssistantRepairs({target,manage,onChanged,onWriting}:{
   }
   function updateRisks(data:Inspection,keep?:string){
     setReport(data);
-    setIndex(Math.max(0,data.risks.filter(canRepair).findIndex(item=>item.id===keep)));
+    setIndex(Math.max(0,data.risks.filter(visible).findIndex(item=>item.id===keep)));
   }
-  function candidates(){
+  useEffect(()=>{if(initialReview)inspect();},[id,initialReview]);
+  useEffect(()=>{
+    if(initialReview&&report&&!reviewed.current&&!operation){
+      reviewed.current=true;
+      if(risks.length===1&&!report.running&&!report.shared)void candidates(true);
+    }
+  },[initialReview,report,operation,risks.length]);
+  function candidates(preselect=false){
     if(!risk)return;
     clearChoices();
     void run<Choices>('candidates',{riskId:risk.id},data=>{
       updateRisks(data,risk.id);
       if(stopRequested.current){setNotice('已取消查看处理选项。');return;}
       setNotice(data.message);
-      if(data.status!=='resolved')setChoices(data);
+      if(data.status!=='resolved'){
+        setChoices(data);
+        const writable=data.options.filter(o=>o.token&&o.kind!=='manage');
+        if(preselect&&writable.length===1)setToken(writable[0].token!);
+      }
     });
   }
   function apply(){
@@ -109,9 +121,9 @@ export function AssistantRepairs({target,manage,onChanged,onWriting}:{
         <p>{risk.detail}</p>{!!risk.files?.length&&<ul aria-label="涉及的模组文件">{risk.files.map(file=><li key={file}><code>{file}</code></li>)}</ul>}
         {report.running&&<p className="assistant-note">游戏正在运行。退出此实例的游戏后，可在这里更改文件。</p>}
         {report.shared&&<p className="assistant-note">此目录由多个实例共用，请在模组管理中核对影响范围。</p>}
-        {!choices&&(dependency||!report.running&&!report.shared)&&<button type="button" className="small-action" onClick={candidates} disabled={!!operation}>
+        {!choices&&(dependency||!report.running&&!report.shared)&&<button type="button" className="small-action" onClick={()=>candidates()} disabled={!!operation}>
           {dependency?'查询可用版本':'查看处理选项'}</button>}
-      </>:!report.incomplete&&<p role="status">本次检查没有发现可在这里处理的依赖或冲突。</p>}
+      </>:!report.incomplete&&<p role="status">{riskIds?'重新检查时已没有发现这次建议涉及的问题。':'本次检查没有发现可在这里处理的依赖或冲突。'}</p>}
       {report.incomplete&&<p className="assistant-note">有文件未能完成检查，请在实例模组管理中核对。</p>}
       {!!references.length&&<div className="assistant-repair-references"><strong>可供手动核对的版本</strong><ul>
         {references.map((item,n)=><li key={n}>{item.title} {item.versionNumber} · <code>{item.filename}</code></li>)}</ul></div>}

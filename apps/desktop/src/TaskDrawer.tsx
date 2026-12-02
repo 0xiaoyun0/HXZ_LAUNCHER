@@ -3,6 +3,7 @@ import {StatusMark,TransferMeter} from './launcher/micro/Feedback';
 import {SpringCheck} from './launcher/micro/SpringCheck';
 import {DetailDialog} from './ui';
 import {IssueHelp} from './IssueHelp';
+import {AssistantEntry} from './launcher/Assistant';
 import {useEffect,useMemo,useState} from 'react';
 import {useSnapshot} from 'valtio';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -44,12 +45,14 @@ function TaskContents({query,setQuery,errors,setErrors}:{query:string;setQuery:(
  const visibleSteps=t.steps.filter((step:any)=>matches(step.phase));
  const fileList=useReflowList<HTMLUListElement>(JSON.stringify(files));
  const hxzre=t.hxzre as any;
+ const crash=t.exitSession&&t.exitSession===u.crash?.sessionKey?u.crash:null;
+ const diagnoseFailure=!t.busy&&t.failed&&!t.cancelled&&u.dialog!=='crash';
  const hxzreCopy=hxzre?.state==='enabled'?['HXZRE 已启用','上传前向纠错补偿正在接管服务器连接。']:hxzre?.state==='checking'?['正在检查 HXZRE','正在确认服务器补偿节点和本机运行时。']:hxzre?.state==='fallback'?['HXZRE 未启用','补偿不可用，已回退原始连接，游戏仍会继续启动。']:hxzre?.state==='disabled'?['HXZRE 已关闭','本次启动使用原始连接。']:null;
  const resume=async()=>{if(jobs.length===1)await invoke('install.resume',{id:jobs[0].id});else if(u.launchTarget)await launch(u.launchTarget,u.launchUpdateOnly);};
  return <>
   <header><div><span className="eyebrow">任务中心</span><Dialog.Title>安装进度与日志</Dialog.Title></div><IconButton icon={X} label="收起任务" onClick={()=>ui.tasks=false}/></header>
   <div className="task-scroll">
-   {t.failure&&<section className="task-issue" role="status"><AlertCircle size={22}/><IssueHelp issue={issue} details={[t.failure,t.crashSummary].filter(Boolean).join('\n')}>{!t.busy&&(jobs.length===1||u.launchTarget)&&<Button tone="solid" onClick={resume}>继续安装 / 启动</Button>}{issue.action==='source'&&!t.busy&&<Button onClick={async()=>{await saveSettings({downloadMode:settings.downloadMode==='official'?'domestic':'official'});await resume();}}>切换为{settings.downloadMode==='official'?'镜像':'官方'}源{(jobs.length===1||u.launchTarget)?'并继续':''}</Button>}</IssueHelp></section>}
+   {(t.failure||diagnoseFailure)&&<section className="task-issue" role="status"><AlertCircle size={22}/><IssueHelp issue={issue} details={[t.failure,t.crashSummary].filter(Boolean).join('\n')}>{!t.busy&&(jobs.length===1||u.launchTarget)&&<Button tone="solid" onClick={resume}>继续安装 / 启动</Button>}{issue.action==='source'&&!t.busy&&<Button onClick={async()=>{await saveSettings({downloadMode:settings.downloadMode==='official'?'domestic':'official'});await resume();}}>切换为{settings.downloadMode==='official'?'镜像':'官方'}源{(jobs.length===1||u.launchTarget)?'并继续':''}</Button>}{diagnoseFailure&&<AssistantEntry key={String(t.started)+'-'+String(t.ended)} mode={crash?'crash':'task'} id={crash?.id} created={crash?.created} label="排查本次失败"/>}</IssueHelp></section>}
    {hxzreCopy&&<section className={'task-runtime-badge '+(hxzre?.state==='enabled'?'active':'fallback')} role="status">{hxzre?.state==='enabled'?<ShieldCheck size={21}/>:<WifiOff size={21}/>}<div><strong>{hxzreCopy[0]}</strong><small>{hxzreCopy[1]}</small></div></section>}
    <section className="task-live-card"><div className="task-stage-heading"><span>{stage}</span>{(percent!==null||t.busy)&&<b>{percent!==null?`${percent.toFixed(2)}%`:'处理中'}</b>}</div><h3 className="task-phase-swap" key={phase}>{phase}</h3>
     {(t.busy||percent!==null)&&<TransferMeter label="当前步骤进度" value={percent!==null?t.completed:undefined} max={t.total||1} running={t.busy}/>}

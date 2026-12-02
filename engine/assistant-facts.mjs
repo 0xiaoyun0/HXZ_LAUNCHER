@@ -69,11 +69,25 @@ function platformFacts(platform) {
 }
 
 // Only render selected facts. Raw reports contain paths, arguments, account names and IPs.
-export async function assistantFacts(input, {crash, instance}) {
+export async function assistantFacts(input, {crash, instance, task}) {
   const facts = [];
   if (input.mode === 'guide') {
     if (!Object.hasOwn(guides,input.topic)) throw Error('请先选择资料主题');
     facts.push(...guides[input.topic]);
+  } else if (input.mode === 'task') {
+    const failure=await task?.();
+    if(!failure?.failed || (input.taskId&&input.taskId!==failure.key))throw Error('这条失败任务已变化，请重新打开任务中心');
+    facts.push('启动器任务失败');
+    const phase=String(failure.phase||'');
+    for(const stage of ['下载','安装','更新','启动','校验','导入','迁移','Java','验证'])if(phase.includes(stage))facts.push('任务环节 '+stage);
+    const message=String(failure.failure||'').slice(0,2000);
+    const category=[
+      [/ENOENT|找不到文件|文件不存在/i,'找不到本地文件'],[/ENOSPC|空间不足/i,'磁盘空间不足'],
+      [/EACCES|EPERM|拒绝访问/i,'本地文件无法访问'],[/校验|checksum|hash mismatch/i,'文件校验失败'],
+      [/ETIMEDOUT|timed? ?out|超时/i,'请求超时'],[/ECONNRESET|connection reset/i,'连接被重置'],
+      [/依赖|dependency/i,'依赖检查失败'],[/身份验证|登录过期|unauthorized/i,'身份验证失败']
+    ];
+    for(const [pattern,label] of category)if(pattern.test(message))facts.push(label);
   } else if (input.mode === 'instance') {
     if (typeof input.id !== 'string' || !input.id) throw Error('请选择要检查的实例');
     const check = await instance(input.id);
