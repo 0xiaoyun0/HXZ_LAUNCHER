@@ -30,6 +30,10 @@ const catalogue = {
   javaAgent: ['Java 未能加载启动代理', '在实例的「启动前检查」核对 Java 路径和版本后重试。如果仍然失败，把诊断摘要交给启动器维护者。', 'preflight', 'admin-if-repeated'],
   gameFiles: ['实例缺少启动文件', '在游戏库打开这个实例的「启动前检查」，按缺失项修复；导入的整合包可以从原包重新导入。', 'preflight', 'player'],
   mod: ['模组或依赖与实例版本不匹配', '在实例文件中核对近期变更的模组、依赖和加载器版本。如果无法判断冲突项，可以使用 AI 辅助排查。', 'preflight', 'ai'],
+  mixin: ['模组修改游戏代码时失败', '打开本机技术详情，查看 Mixin 配置、声明它的模组和底层异常。核对模组、目标模组、游戏与加载器的兼容版本。', 'preflight', 'ai'],
+  classLinkage: ['游戏未能加载需要的类或方法', '在本机技术详情中查看缺少的类或方法，再核对提供它的游戏库、模组或依赖的版本。', 'preflight', 'ai'],
+  graphics: ['游戏无法初始化图形窗口', '查看本机技术详情中的 GLFW 错误码和图形驱动提示。检查当前显卡支持的 OpenGL 版本，并核对实际使用的显卡及其驱动。', 'preflight', 'player'],
+  renderEntity: ['游戏绘制实体时崩溃', '本机技术详情会显示报告记录的实体类型和异常。复现时记录触发场景，将报告交给整合包维护者。', 'preflight', 'ai'],
   renderScreen: ['游戏绘制界面时崩溃', '查看下方异常类型和出错界面。如果重复出现，可把诊断报告和打开该界面的步骤交给整合包维护者。', 'preflight', 'ai'],
   nativeCrash: ['Java 本机运行库发生访问冲突', '在实例配置里尝试同一主版本的其他 Java。如果再次崩溃，请将 JVM 崩溃报告交给维护者。', 'java', 'ai'],
   crash: ['游戏进程异常退出', '重新打开启动前检查。如果问题能重复出现，记录退出前最后一个操作，可以用 AI 辅助排查或交给整合包维护者。', 'preflight', 'ai'],
@@ -69,10 +73,14 @@ export function gameCrashIssue(cause = '', exitCode) {
     [/could not reserve|invalid (?:maximum|initial) heap|Native memory allocation/i, 'heap'],
     [/AddToSystemClassLoaderSearch|processing of -javaagent failed|Agent_OnLoad|Error opening zip file or JAR manifest missing/i, 'javaAgent'],
     [/UnsupportedClassVersion|class file version/i, 'java'],
-    [/mod resolution|incompatible mod|missing.*dependenc|mod ?loading(?:exception)?|mixin(?:apply|transformer)error/i, 'mod'],
     [/Could not find or load main class/i, 'gameFiles'],
+    [/GLFW error (?:65542|65543|65544|65545):|Pixel format not accelerated|(?:failed|unable) to (?:initialize GLFW|create (?:an? )?(?:OpenGL context|GLFW window))|WGL: The driver does not appear to support OpenGL/i, 'graphics'],
+    [/\b(?:ClassNotFoundException|NoClassDefFoundError|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|IncompatibleClassChangeError)\b/, 'classLinkage'],
+    [/\b(?:Mixin(?:ApplyError|TransformerError|PreProcessorException)|Invalid(?:Mixin|Injection)Exception|InjectionError)\b/i, 'mixin'],
+    [/\b(?:UnknownHostException|ConnectException|SocketTimeoutException|SSLHandshakeException|ReadTimeoutException)\b/, 'network'],
+    [/mod resolution|incompatible mod|missing.*dependenc|mod ?loading(?:exception)?/i, 'mod'],
     [/(?:Description:|ReportedException:)\s*Rendering (?:screen|overlay)/i, 'renderScreen'],
-    [/\b(?:UnknownHostException|ConnectException|SocketTimeoutException|SSLHandshakeException|ReadTimeoutException)\b/, 'network']
+    [/(?:Description:|ReportedException:)\s*Rendering (?:block )?entity\b/i, 'renderEntity']
   ];
   const exception = cause.replace(/^Screen name:.*$/gm, '');
   const match = signatures.find(([pattern]) => pattern.test(exception));
