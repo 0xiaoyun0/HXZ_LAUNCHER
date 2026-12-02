@@ -139,15 +139,14 @@ try{
   assert.deepEqual(initialImages,[],'首次打开不下载配图');
   assert.equal(await page.locator('.town-hall-cover').count(),0,'首次打开使用简洁大厅');
   assert.equal(await page.locator('.town-server-mark svg').count(),3);
-  for(const selector of ['.town-section-bar > a','[data-home-card="notices"] h2']){
-    const gap=await page.locator(selector).first().evaluate(el=>{
-      const icon=el.querySelector('svg');
+  const iconLabels=await page.locator('.town-section-bar > a,.town-section-bar > button,[data-home-card="notices"] h2').evaluateAll(items=>items.map(el=>{
+      const icon=el.querySelector('svg').getBoundingClientRect();
       const label=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
       const text=document.createRange();text.selectNodeContents(label);
-      return text.getBoundingClientRect().left-icon.getBoundingClientRect().right;
-    });
-    assert.ok(gap>=4&&gap<=18,'图标与文字的实际间距 '+selector+' '+gap);
-  }
+      return {label:label.textContent.trim(),width:icon.width,gap:text.getBoundingClientRect().left-icon.right};
+  }));
+  assert.equal(iconLabels.length,5);
+  for(const {label,width,gap} of iconLabels)assert.ok(width>=16&&gap>=4&&gap<=18,'图标和文字的实际尺寸 '+label+' '+width+'/'+gap);
   for(const [width,height] of [[320,720],[360,800],[412,915],[800,420]]){
     await page.setViewportSize({width,height});
     const indicator=await page.locator('.town-nav').evaluate(bar=>{
@@ -155,6 +154,14 @@ try{
       return center(bar.querySelector('.town-nav-track b'))-center(bar.querySelector('a[aria-current=page]'));
     });
     assert.ok(Math.abs(indicator)<=2,'Android active navigation indicator at '+width+'×'+height+' is offset by '+indicator);
+    if(width===800){
+      const gaps=await page.locator('.town-nav-top a').evaluateAll(links=>links.map(link=>{
+        const icon=link.querySelector('.town-nav-icon'),label=link.lastElementChild;
+        return label.getBoundingClientRect().left-icon.getBoundingClientRect().right;
+      }));
+      assert.equal(gaps.length,5);
+      assert.ok(gaps.every(gap=>gap>=4&&gap<=18),'横屏一级导航图文间距 '+gaps);
+    }
     const fits=await page.evaluate(()=>{
       const el=document.querySelector('.town-bar'),items=[...el.children].map(c=>c.getBoundingClientRect());
       const tabs=document.querySelector('nav[aria-label="社区导航"]'),title=document.querySelector('.town-lobby h1');
