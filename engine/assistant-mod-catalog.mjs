@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {modPlan} from '../packages/engine/core/mod-plan.mjs';
 import {localRelease,embeddedResource} from '../packages/engine/core/resource-inventory.mjs';
 import {assessModChange} from '../packages/engine/core/mod-risks.mjs';
-import {hash,inside,noLinks} from '../packages/engine/core/io.mjs';
+import {hash,inside,noLinks,writeJSON} from '../packages/engine/core/io.mjs';
 
 const catalogId=id=>typeof id==='string'&&/^[a-zA-Z0-9]{1,32}$/.test(id);
 const identity=s=>[s.dev,s.ino,s.birthtimeMs].join('/');
@@ -66,7 +67,7 @@ export async function reviewedFiles(target,items,project,release,catalog){
   return needs;
 }
 
-export async function publishMods(c,plan,items,{home,transfer,recheck,inventory}){
+export async function publishMods(c,plan,items,{home,transfer,recheck,authorize,inventory}){
   const base=path.dirname(c.paths.active),stage=await fs.mkdtemp(path.join(base,'.hxz-mod-install-'));
   const published=[],additions=[];
   try{
@@ -80,7 +81,7 @@ export async function publishMods(c,plan,items,{home,transfer,recheck,inventory}
       const {slug}=await embeddedResource(file,'mod');
       if(slug&&slugs.has(slug))throw Error('同一模组 ID 已存在：'+slug+'。请先核对已有版本');
       if(slug)slugs.add(slug);
-      additions.push({file,name:f.name});
+      additions.push({file,name:f.name,digest:f.sha512});
     }
     const impact=await assessModChange({base,target:c.target,data:home,additions});
     if(impact.risks.length)throw Error('安装将引入新的依赖或冲突：'+impact.risks[0].detail);
@@ -88,18 +89,23 @@ export async function publishMods(c,plan,items,{home,transfer,recheck,inventory}
     await noLinks(c.paths.active);
     await fs.mkdir(c.paths.active,{recursive:true});
     for(const item of additions){
+      if(authorize)await authorize();
       await noLinks(c.paths.active);
       const dest=inside(c.paths.active,item.name);
       // Same-volume links publish complete bytes and cannot replace an existing file.
       const owner=identity(await fs.lstat(item.file));
       await fs.link(item.file,dest);
-      published.push({dest,source:item.file,owner});
+      published.push({dest,name:item.name,digest:item.digest,owner});
     }
   }catch(error){
-    for(const {dest,source} of published.reverse()){
-      const original=await fs.stat(source),current=await fs.lstat(dest).catch(()=>null);
-      if(current?.isFile()&&current.dev===original.dev&&current.ino===original.ino)await fs.unlink(dest);
+    const retained=[];
+    for(const {dest,name,digest,owner} of published.reverse()){
+      try{
+        const current=await fs.lstat(dest);
+        if(current.isFile()&&identity(current)===owner)await captureMod(c,{source:dest,name,state:'active',digest,owner});
+      }catch(rollback){if(rollback.code!=='ENOENT')retained.push(name+'：'+rollback.message);}
     }
+    if(retained.length)throw Error('安装未完成，已保留同时被更改的文件。'+retained.join('；'));
     if(error.code==='EEXIST')throw Error('实例中新出现了同名文件，请重新预览');
     if(['ENOTSUP','EOPNOTSUPP','EXDEV','ENOSYS'].includes(error.code))throw Error('此文件系统不支持原子安装，请从资源页操作');
     throw error;
@@ -112,34 +118,59 @@ export async function publishMods(c,plan,items,{home,transfer,recheck,inventory}
   return published.map(p=>p.owner);
 }
 
-// Keep a same-volume link to each file before unlinking any. If an OS operation
-// fails midway (e.g. another process holds a file), restore the originals.
-export async function undoPublishedMods(c,files,owners,{home,recheck}){
+async function releaseRecord(item){
+  await fs.rm(path.join(item.dir,'receipt.json'),{force:true}).catch(()=>{});await fs.rmdir(item.dir).catch(()=>{});
+}
+async function verifyCaptured(item){
+  await noLinks(item.payload);
+  const before=await fs.lstat(item.payload);
+  if(!before.isFile()||(item.owner&&identity(before)!==item.owner)||await hash(item.payload,'sha512')!==item.digest)
+    throw Error('模组文件已改变，内容或身份发生变化');
+  const after=await fs.lstat(item.payload);
+  if(identity(before)!==identity(after)||before.size!==after.size||before.mtimeMs!==after.mtimeMs)throw Error('文件仍在被更改');
+}
+async function returnCaptured(item){
+  // Never replace a file the player or another launcher created in the meantime.
+  try{
+    await noLinks(item.source);await noLinks(item.payload);
+    await fs.link(item.payload,item.source);
+  }catch{
+    throw Error('原路径已被占用或无法写回。已保留原件，位置为实例目录下的 .hxz-removed-mods/'+item.tag+'/removed.jar，可从模组回收区重新预览。');
+  }
+  try{await fs.unlink(item.payload);await releaseRecord(item);}catch{/* Keep the receipt while its backup still exists. */}
+}
+
+// Rename into a fresh private directory before deciding which bytes were moved.
+// A second launcher may replace the visible filename after the original preview.
+export async function captureMod(c,{source,name,state,digest,owner,beforeCapture}){
+  const root=path.join(path.dirname(c.paths.active),'.hxz-removed-mods'),tag=randomUUID(),dir=inside(root,tag);
+  const item={tag,dir,source,name,state,digest,owner,payload:path.join(dir,'removed.jar')};
+  await noLinks(root);await fs.mkdir(root,{recursive:true});await fs.mkdir(dir);
+  try{
+    await writeJSON(path.join(dir,'receipt.json'),{name,state,digest});
+    if(beforeCapture)await beforeCapture();
+    await noLinks(source);await noLinks(dir);await fs.rename(source,item.payload);
+  }catch(error){await releaseRecord(item);throw error;}
+  try{await verifyCaptured(item);}
+  catch(error){await returnCaptured(item);throw Error(error.message+'，文件已放回原处，请重新预览。');}
+  return item;
+}
+
+// Successful undos remain recoverable even if another process still holds an
+// open file handle. A mid-group failure atomically returns the captured names.
+export async function undoPublishedMods(c,files,owners,{home,recheck,authorize}){
   const base=path.dirname(c.paths.active),affected=await assessModChange({base,target:c.target,data:home,remove:files.map(f=>f.name)});
   if(affected.risks.length)throw Error('撤回会影响其他模组：'+affected.risks[0].detail+'。可在移除预览中逐项核对。');
-  const backup=await fs.mkdtemp(path.join(base,'.hxz-mod-undo-')),copies=[],removed=[];
-  let cleanup=true;
+  const moved=[];
+  await recheck();
   try{
     for(const [i,f] of files.entries()){
-      const source=inside(c.paths.active,f.name),copy=inside(backup,f.name);
-      await noLinks(source);
-      const s=await fs.lstat(source);
-      if(!s.isFile()||identity(s)!==owners[i]||s.size!==f.size||await hash(source,'sha512')!==f.sha512)
-        throw Error('安装后的文件已改变，已取消整组撤回');
-      await fs.link(source,copy);copies.push({source,copy,owner:owners[i]});
+      moved.push(await captureMod(c,{source:inside(c.paths.active,f.name),name:f.name,state:'active',digest:f.sha512,owner:owners[i],beforeCapture:authorize}));
     }
-    await recheck();
-    for(const entry of copies){
-      if(identity(await fs.lstat(entry.source))!==entry.owner)throw Error('实例文件在撤回期间发生变化');
-      await fs.unlink(entry.source);removed.push(entry);
-    }
+    for(const item of moved)await verifyCaptured(item);
   }catch(error){
-    for(const e of removed.reverse()){
-      try{await fs.link(e.copy,e.source);}catch{cleanup=false;}
-    }
-    if(!cleanup)throw Error('文件正被其他程序更改，部分原件已保存在实例目录的 '+path.basename(backup)+' 中。');
-    throw error;
-  }finally{
-    if(cleanup){for(const e of copies)await fs.rm(e.copy,{force:true}).catch(()=>{});await fs.rmdir(backup).catch(()=>{});}
+    let kept;
+    for(const item of moved.reverse())try{await returnCaptured(item);}catch(cause){kept=cause;}
+    throw kept||error;
   }
 }

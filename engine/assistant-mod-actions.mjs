@@ -2,14 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {modVersion,modVersions,searchMods} from '../packages/engine/core/catalog.mjs';
-import {download,hash,inside,json,noLinks,parallel,writeJSON} from '../packages/engine/core/io.mjs';
+import {download,hash,inside,json,noLinks,parallel} from '../packages/engine/core/io.mjs';
 import {createResourceInventory} from '../packages/engine/core/resource-inventory.mjs';
 import {instanceFilePaths,resolveEntry} from '../packages/engine/core/instance-files.mjs';
 import {readVersion} from '../packages/engine/core/minecraft.mjs';
 import {instanceTarget} from '../packages/engine/core/mod-plan.mjs';
 import {loaderVersion} from '../packages/engine/core/room-instance.mjs';
 import {assessModChange} from '../packages/engine/core/mod-risks.mjs';
-import {matchingRelease,publishMods,reviewedFiles,undoPublishedMods} from './assistant-mod-catalog.mjs';
+import {captureMod,matchingRelease,publishMods,reviewedFiles,undoPublishedMods} from './assistant-mod-catalog.mjs';
 
 const stale=()=>Error('实例、目录或模组文件已改变，请重新预览');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -24,11 +24,17 @@ function signature(items){
 function memoized(fn){
   const cache=new Map();return id=>{if(!cache.has(id))cache.set(id,fn(id));return cache.get(id);};
 }
-async function moveNoReplace(from,to){
+async function restoreNoReplace(from,to,digest){
   await noLinks(from);await noLinks(to);
   await fs.mkdir(path.dirname(to),{recursive:true});
+  const expected=await fs.lstat(from);
+  if(!expected.isFile()||await hash(from,'sha512')!==digest)throw stale();
   await fs.link(from,to).catch(error=>{if(error.code==='EEXIST')throw Error('目标文件已经存在，请重新检查');throw error;});
-  try{await fs.unlink(from);}catch(error){await fs.unlink(to).catch(()=>{});throw error;}
+  const atTarget=await fs.lstat(to),atSource=await fs.lstat(from);
+  const matches=stat=>stat.isFile()&&stat.dev===expected.dev&&stat.ino===expected.ino&&stat.birthtimeMs===expected.birthtimeMs;
+  if(!matches(atTarget)||!matches(atSource)||await hash(to,'sha512')!==digest)
+    throw Error('恢复时文件发生变化，已保留回收区副本。请核对当前模组和回收记录。');
+  try{await fs.unlink(from);return true;}catch{return false;} // The restored file and its receipt remain available if cleanup is busy.
 }
 function location(paths,item){
   const name=item.state==='legacy'?item.name+'.disabled':item.name;
@@ -69,6 +75,10 @@ export function createAssistantModActions({home,snapshot,lock,authorize,search=s
   function validate(c,t){
     if(t.expires<=now())throw Error('这项操作已过期，请重新预览');
     if(c.id!==t.id||c.root!==t.root||JSON.stringify(c.target)!==t.platform||c.stamp!==t.stamp)throw stale();
+  }
+  function undoReceipt(c,action){
+    const undoToken=issue(c,{...action,undo:true});
+    return {undoToken,undoExpiresAt:tickets.get(undoToken).expires};
   }
   async function additionOptions(c,query){
     if(!c.target.loader)throw Error('这个实例使用原版 Minecraft，请先选择安装了模组加载器的实例');
@@ -117,9 +127,10 @@ export function createAssistantModActions({home,snapshot,lock,authorize,search=s
       if(!entry.isDirectory()||!uuid.test(entry.name))continue;
       const saved=await receipt(c,entry.name).catch(()=>null);
       if(!saved||!includes(query,saved.name))continue;
-      const impact=await restoringImpact(c,saved);
-      options.push({token:issue(c,{kind:'restore',tag:entry.name,digest:saved.digest,name:saved.name,state:saved.state,impact}),title:saved.name,
-        detail:[saved.state==='active'?'恢复到启用列表':'恢复为停用状态',impact].filter(Boolean).join(' · '),files:[saved.name]});
+      const digest=await hash(saved.payload,'sha512'),impact=await restoringImpact(c,saved);
+      const changed=digest!==saved.digest?'回收后文件内容已变化，确认将恢复当前这份文件（SHA-512 '+digest.slice(0,16)+'…）':'';
+      options.push({token:issue(c,{kind:'restore',tag:entry.name,recordedDigest:saved.digest,digest,name:saved.name,state:saved.state,impact}),title:saved.name,
+        detail:[saved.state==='active'?'恢复到启用列表':'恢复为停用状态',changed,impact].filter(Boolean).join(' · '),files:[saved.name]});
       if(options.length===12)break;
     }
     return {options,message:options.length?'请选择要恢复的文件。':'回收区中没有匹配的文件。'};
@@ -143,23 +154,23 @@ export function createAssistantModActions({home,snapshot,lock,authorize,search=s
       const recheck=async()=>{validate(await context(id),t);await authorize(permission);};
       if(t.kind==='add'){
         if(undo){
-          await undoPublishedMods(c,t.files,t.owners,{home,recheck});tickets.delete(token);
-          return {message:'已撤回本次安装的 '+t.files.length+' 个文件。'};
+          await undoPublishedMods(c,t.files,t.owners,{home,recheck,authorize:()=>authorize(permission)});tickets.delete(token);
+          return {message:'已撤回本次安装的 '+t.files.length+' 个文件，可从本实例的模组回收区恢复。'};
         }
         const files=await reviewedFiles(c.target,c.items,t.project,t.release,{versions,version});
         if(JSON.stringify(files)!==JSON.stringify(t.files))throw Error('目录版本或依赖清单已变化，请重新预览');
-        const owners=await publishMods(c,files,c.items,{home,transfer,recheck,inventory});
+        const owners=await publishMods(c,files,c.items,{home,transfer,recheck,authorize:()=>authorize(permission),inventory});
         const fresh={...c,stamp:signature([...c.items,...files.map(f=>({key:'active/'+f.name,digest:f.sha512,size:f.size}))])};
         tickets.delete(token);return {message:'已安装 '+files.map(f=>f.name).join('、')+'。',
-          undoToken:issue(fresh,{kind:'add',files,owners,undo:true})};
+          ...undoReceipt(fresh,{kind:'add',files,owners})};
       }
       if(t.kind==='restore'){
         const saved=await receipt(c,t.tag);
-        if(saved.name!==t.name||saved.state!==t.state||saved.digest!==t.digest||await hash(saved.payload,'sha512')!==saved.digest)throw stale();
-        if(c.items.some(i=>i.name.toLowerCase()===saved.name.toLowerCase()))throw Error('实例中已有同名文件，请先核对');
+        if(saved.name!==t.name||saved.state!==t.state||saved.digest!==(t.recordedDigest||t.digest)||await hash(saved.payload,'sha512')!==t.digest)throw stale();
+        if(c.items.some(i=>i.name.toLowerCase()===saved.name.toLowerCase()))throw Error('实例中已有同名文件，回收的文件仍在 .hxz-removed-mods/'+t.tag+'/removed.jar，请先核对');
         if(!t.undo&&await restoringImpact(c,saved)!==t.impact)throw stale();
-        await recheck();await moveNoReplace(saved.payload,location(c.paths,saved));
-        await fs.rm(path.join(saved.dir,'receipt.json'),{force:true}).catch(()=>{});await fs.rmdir(saved.dir).catch(()=>{});
+        await recheck();const cleared=await restoreNoReplace(saved.payload,location(c.paths,saved),t.digest);
+        if(cleared){await fs.rm(path.join(saved.dir,'receipt.json'),{force:true}).catch(()=>{});await fs.rmdir(saved.dir).catch(()=>{});}
         tickets.delete(token);return {message:'已恢复 '+saved.name+'。'};
       }
       const entry=await resolveEntry(c.paths,t.key);
@@ -168,19 +179,12 @@ export function createAssistantModActions({home,snapshot,lock,authorize,search=s
         const assessment=await assessModChange({base:path.dirname(c.paths.active),target:c.target,data:home,remove:entry.name});
         if(assessment.risks.map(r=>r.id).sort().join(',')!==t.impact)throw stale();
       }
-      const tag=randomUUID(),dir=inside(bin(c),tag),state=t.key.split('/')[0];
-      await recheck();await noLinks(dir);
-      await fs.mkdir(bin(c),{recursive:true});await fs.mkdir(dir);
-      try{
-        await writeJSON(path.join(dir,'receipt.json'),{name:entry.name,state,digest:t.digest});
-        await authorize(t.kind);
-        await moveNoReplace(entry.file,path.join(dir,'removed.jar'));
-      }catch(error){
-        await fs.rm(path.join(dir,'receipt.json'),{force:true}).catch(()=>{});await fs.rmdir(dir).catch(()=>{});throw error;
-      }
+      const state=t.key.split('/')[0],owner=[entry.stat.dev,entry.stat.ino,entry.stat.birthtimeMs].join('/');
+      await recheck();
+      const {tag}=await captureMod(c,{source:entry.file,name:entry.name,state,digest:t.digest,owner,beforeCapture:()=>authorize(permission)});
       tickets.delete(token);
       const fresh={...c,stamp:signature(c.items.filter(i=>i.key!==t.key))};
-      return {message:'已移除 '+entry.name+'，可从本实例的模组回收区恢复。',undoToken:issue(fresh,{kind:'restore',tag,digest:t.digest,name:entry.name,state,undo:true})};
+      return {message:'已移除 '+entry.name+'，可从本实例的模组回收区恢复。',...undoReceipt(fresh,{kind:'restore',tag,digest:t.digest,name:entry.name,state})};
     });}finally{active.delete(id);}
   }
   return {

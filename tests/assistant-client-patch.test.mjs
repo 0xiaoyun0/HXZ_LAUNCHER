@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {buffer} from 'node:stream/consumers';
+import {createHash} from 'node:crypto';
 import yazl from 'yazl';
 import yauzl from 'yauzl';
 import {parse} from 'smol-toml';
@@ -58,6 +59,34 @@ test('client patch preview binds exact texts, installs one resource-only NeoForg
   await fs.writeFile(path.join(f.mods,'other.jar'),'player file');
   f.permit(false);await assert.rejects(f.api.undo({id,token:undoToken}),/permission/);f.permit(true);
   await f.api.undo({id,token:undoToken});assert.deepEqual(await fs.readdir(f.mods),['other.jar']);
+  const recycle=path.join(f.dir,'.hxz-removed-mods'),[tag]=await fs.readdir(recycle);
+  const archived=await fs.readFile(path.join(recycle,tag,'removed.jar'));
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(recycle,tag,'receipt.json'),'utf8')),
+    {name,state:'active',digest:createHash('sha512').update(archived).digest('hex')});
+});
+test('undo preserves a concurrent identical replacement and a same-inode content edit after the receipt is written',async t=>{
+  for(const replace of [true,false]){
+    let beforeMove;
+    const f=await fixture(t,'neoforge',{authorize:async()=>{if(beforeMove)await beforeMove();}});
+    const preview=await f.preview(translation),{undoToken}=await f.api.apply({id,token:preview.token});
+    const [name]=await fs.readdir(f.mods),file=path.join(f.mods,name),bytes=await fs.readFile(file);
+    const recycle=path.join(f.dir,'.hxz-removed-mods');
+    let expected,playerIdentity;
+    beforeMove=async()=>{
+      const receipts=await fs.readdir(recycle).catch(()=>[]);
+      if(!receipts.length)return;
+      assert.equal(JSON.parse(await fs.readFile(path.join(recycle,receipts[0],'receipt.json'))).name,name);
+      expected=Buffer.from(bytes);
+      if(replace)await fs.rename(file,path.join(f.dir,'previous.jar'));
+      else expected[0]^=0xff;
+      await fs.writeFile(file,expected);
+      playerIdentity=(await fs.lstat(file)).ino;
+    };
+    await assert.rejects(f.api.undo({id,token:undoToken}),/已放回原处/);
+    assert.deepEqual(await fs.readFile(file),expected);
+    assert.equal((await fs.lstat(file)).ino,playerIdentity);
+    assert.deepEqual(await fs.readdir(recycle),[]);
+  }
 });
 test('shared, running, expired, conflicting, changed and unknown inputs do not mutate the instance',async t=>{
   const f=await fixture(t);

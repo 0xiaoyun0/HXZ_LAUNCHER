@@ -11,9 +11,10 @@ import {loaderVersion} from '../packages/engine/core/room-instance.mjs';
 import {installedModRisks,assessModChange} from '../packages/engine/core/mod-risks.mjs';
 import {clientPatchJava,optionalScreen,templateTag} from './client-patch-java.mjs';
 import {clientTooltipJava,clientTooltipPackage} from './client-tooltip-java.mjs';
+import {captureMod} from './assistant-mod-catalog.mjs';
 
 const sum=value=>createHash('sha256').update(value).digest('hex');
-const stamp=st=>[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':');
+const identity=st=>[st.dev,st.ino,st.birthtimeMs].join('/');
 const json=value=>JSON.stringify(value,null,2)+'\n';
 const reserved=/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const safeText=value=>typeof value==='string'&&value.length>0&&!/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value);
@@ -192,7 +193,7 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
         const {plan}=saved,base=path.dirname(c.paths.active),name=plan.filename;
         const output=inside(c.paths.active,name),inactive=inside(c.paths.disabled,name);
         await absent(output);await absent(inactive);await absent(output+'.disabled');
-        const bytes=await jar(plan),fileHash=sum(bytes),tmp=path.join(base,'.hxz-client-'+randomUUID()+'.tmp');
+        const bytes=await jar(plan),digest=createHash('sha512').update(bytes).digest('hex'),tmp=path.join(base,'.hxz-client-'+randomUUID()+'.tmp');
         await fs.writeFile(tmp,bytes,{flag:'wx'});
         try{
           const simulation=await assessModChange({base,target:c.target,data:home,additions:[{file:tmp,name}]});
@@ -206,10 +207,10 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
           await fs.mkdir(c.paths.active,{recursive:true});await absent(output);await absent(inactive);await absent(output+'.disabled');
           await noLinks(tmp);
           const staged=await fs.lstat(tmp);
-          if(!staged.isFile()||staged.nlink!==1||staged.size!==bytes.length||await hash(tmp,'sha256')!==fileHash)throw Error('待安装补丁已变化，请重新生成');
+          if(!staged.isFile()||staged.nlink!==1||staged.size!==bytes.length||await hash(tmp,'sha512')!==digest)throw Error('待安装补丁已变化，请重新生成');
           await fs.link(tmp,output);
           tickets.delete(input.token);
-          const undoToken=remember({action:'undo',id,root:c.root,loader:c.target.loader,name,fileHash},30);
+          const undoToken=remember({action:'undo',id,root:c.root,loader:c.target.loader,name,digest,owner:identity(staged),size:bytes.length},30);
           return {message:'已安装 '+name+'。下次启动生效。',undoToken,undoExpiresAt:tickets.get(undoToken).expires};
         }finally{await fs.unlink(tmp).catch(()=>{});}
       });
@@ -223,12 +224,10 @@ export function createAssistantClientPatch({home,snapshot,lock,authorize,now=Dat
         const file=inside(c.paths.active,saved.name);
         await noLinks(file);
         const stat=await fs.lstat(file).catch(()=>null);
-        if(!stat?.isFile()||stat.nlink!==1||stat.size>256*1024||await hash(file,'sha256')!==saved.fileHash)throw Error('补丁文件已被改动或移动，请在模组管理中核对');
-        await authorize();
-        await noLinks(file);
-        if(stamp(await fs.lstat(file))!==stamp(stat))throw Error('补丁文件已被改动，请在模组管理中核对');
-        await fs.unlink(file);tickets.delete(input.token);
-        return {message:'已撤回本次生成的 '+saved.name+'。'};
+        if(!stat?.isFile()||stat.nlink!==1||stat.size!==saved.size||identity(stat)!==saved.owner)throw Error('补丁文件已被改动或移动，请在模组管理中核对');
+        await captureMod(c,{source:file,name:saved.name,state:'active',digest:saved.digest,owner:saved.owner,beforeCapture:authorize});
+        tickets.delete(input.token);
+        return {message:'已撤回本次生成的 '+saved.name+'，可在模组回收区恢复。'};
       });
     }
   };
