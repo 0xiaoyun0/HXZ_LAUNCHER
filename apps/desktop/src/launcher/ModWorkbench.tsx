@@ -17,13 +17,14 @@ type Plan={answer:string;actions?:Action[];usage?:{input?:number;output?:number;
 type FileView={path:string;content:string};
 type Option={token:string;title:string;detail:string;filename?:string;files?:(FileView|string)[]};
 type Choices={message:string;options:Option[]};
-type Outcome={message:string;undoToken?:string};
-type History={token:string;title:string};
+type Outcome={message:string;undoToken?:string;undoExpiresAt?:number};
+type History={token:string;title:string;expiresAt:number};
 type Selection={kind:Kind;data:Choices};
 type Busy='status'|'preview'|'ask'|'options'|'apply'|'undo';
 const labels:Record<Kind,string>={add:'安装模组',remove:'移除模组',restore:'恢复模组',patch:'安装客户端修复模组'};
 const verbs:Record<Kind,string>={add:'确认安装',remove:'确认移除',restore:'确认恢复',patch:'确认安装修复模组'};
 const history=new Map<string,History[]>();
+const currentHistory=(key:string)=>(history.get(key)||[]).filter(item=>item.expiresAt>Date.now());
 const cancelTicket=(ticket:string)=>{if(ticket)void invoke('assistant.cancel',{ticket}).catch(()=>{});};
 
 export function ModWorkbenchEntry({id,name,root,disabled,onChanged,fromCrash=false}:{id:string;name:string;root:string;disabled?:boolean;onChanged:()=>void;fromCrash?:boolean}){
@@ -42,7 +43,7 @@ function Workbench({id,name,historyKey,onChanged,close,fromCrash}:{id:string;nam
   const logs=useRef<LogSelection>({pages:[],logAccess:[]});
   const [busy,setBusy]=useState<Busy|null>('status'),[preview,setPreview]=useState<Preview|null>(null),[plan,setPlan]=useState<Plan|null>(null);
   const [choices,setChoices]=useState<Selection|null>(null),[selected,setSelected]=useState(''),[file,setFile]=useState(0);
-  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[undos,setUndos]=useState(()=>history.get(historyKey)||[]);
+  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[undos,setUndos]=useState(()=>currentHistory(historyKey));
   const sequence=useRef(0),running=useRef<Busy|null>(null),ticket=useRef('');
   const previewHeading=useRef<HTMLHeadingElement>(null),planHeading=useRef<HTMLHeadingElement>(null),choicesHeading=useRef<HTMLHeadingElement>(null);
   const option=choices?.data.options.find(o=>o.token===selected);
@@ -104,17 +105,26 @@ function Workbench({id,name,historyKey,onChanged,close,fromCrash}:{id:string;nam
     if(next.length)history.set(historyKey,next);else history.delete(historyKey);
     setUndos(next);
   }
+  useEffect(()=>{
+    if(!undos.length)return;
+    const nextExpiry=Math.min(...undos.map(item=>item.expiresAt));
+    const timer=window.setTimeout(()=>record(currentHistory(historyKey)),Math.max(0,nextExpiry-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[historyKey,undos]);
   function apply(){
     if(!option||!choices)return;
     const title=labels[choices.kind]+' · '+option.title;
     void run('apply',()=>invoke<Outcome>('assistant.mods.apply',{id,token:option.token}),result=>{
-      record(result.undoToken?[{token:result.undoToken,title}]:[]);
+      const previous=currentHistory(historyKey);
+      if(result.undoToken&&result.undoExpiresAt){
+        record([{token:result.undoToken,title,expiresAt:result.undoExpiresAt},...previous]);
+      }
       setNotice(result.message);setChoices(null);setSelected('');onChanged();
     });
   }
   function undo(item:History){
     void run('undo',()=>invoke<Outcome>('assistant.mods.undo',{id,token:item.token}),result=>{
-      record((history.get(historyKey)||[]).filter(u=>u.token!==item.token));
+      record(currentHistory(historyKey).filter(u=>u.token!==item.token));
       setNotice(result.message);setChoices(null);setSelected('');onChanged();
     });
   }
@@ -129,7 +139,7 @@ function Workbench({id,name,historyKey,onChanged,close,fromCrash}:{id:string;nam
         <label className="assistant-field"><span>希望怎样调整这个实例？</span>
           <textarea rows={2} maxLength={320} disabled={!!busy} value={question} onChange={e=>{edit();setQuestion(e.target.value);}}
             placeholder="例如，给我找一个查看合成表的模组，或者修复工坊扳手的中文名称。"/></label>
-        {patch&&<p className="assistant-note">客户端修复支持 Minecraft 1.21.1 的 NeoForge 和 Fabric，可生成翻译与物品模型资源。</p>}
+        {patch&&<p className="assistant-note">Minecraft 1.21.1 的 Fabric 和 NeoForge 实例可修复译名与物品模型。NeoForge 还支持调整物品的悬停提示。</p>}
         {hasCrash&&<label className="assistant-log-check"><input type="checkbox" checked={includeCrash} disabled={!!busy}
           onChange={e=>{edit();setIncludeCrash(e.target.checked);}}/>附上此实例最近一次崩溃的摘要</label>}
         {status.permissions.logs&&<AssistantLogBrowser context={{mode:'instance',id}} locked={!!busy}
@@ -177,7 +187,7 @@ function Workbench({id,name,historyKey,onChanged,close,fromCrash}:{id:string;nam
         {option&&<div className="assistant-actions"><button type="button" className="launch-primary" disabled={!!busy} onClick={apply}>{verbs[choices.kind]}</button>
           <button type="button" className="small-action" disabled={!!busy} onClick={()=>{setChoices(null);setSelected('');setError('');}}>放弃这项改动</button></div>}</section>}
       {undos.length>0&&<section className="assistant-flow" aria-label="可撤销的改动"><h3>可撤销的改动</h3>
-        {undos.map(u=><div className="assistant-repair-undo" key={u.token}><span>{u.title}</span><button type="button" className="small-action" disabled={!!busy} onClick={()=>undo(u)}>撤销这项改动</button></div>)}</section>}
+        {undos.map(u=><div className="assistant-repair-undo" key={u.token}><span>{u.title} · {new Date(u.expiresAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})} 前可撤销</span><button type="button" className="small-action" disabled={!!busy} onClick={()=>undo(u)}>撤销这项改动</button></div>)}</section>}
       {pendingText&&<div className="assistant-actions" role="status">{pendingText}{busy==='ask'&&<button type="button" className="small-action" onClick={edit}>取消请求</button>}</div>}
       {notice&&<p role="status">{notice}</p>}
       {error&&<p role="alert" className="inline-error">{error}</p>}

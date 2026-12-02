@@ -17,9 +17,10 @@ const exe=path.join(dist,'幻想镇 3rd.exe');
 await fs.access(exe);
 const home=await fs.mkdtemp(path.join(os.tmpdir(),'hxz-mod-workbench-')),gameRoot=path.join(home,'game');
 const id='本机测试 · 客户端模组',versionDir=path.join(gameRoot,'versions',id),mods=path.join(versionDir,'mods');
-const existingFile='renamed-workshop.jar',question='移除 workshop_tools，并生成一个客户端修复模组，把工坊扳手的中文名称改为工坊扳手。';
+const existingFile='renamed-workshop.jar',question='移除 workshop_tools，并生成客户端修复模组，把扳手译作工坊扳手，给 workshop_tools:wrench 追加悬停提示「右击使用」。';
 const edit={type:'translation',namespace:'workshop_tools',locale:'zh_cn',key:'item.workshop_tools.wrench',value:'工坊扳手'};
-const actions=[{kind:'remove',query:'workshop_tools'},{kind:'patch',title:'工坊扳手中文修复',edits:[edit]}];
+const tooltip={type:'tooltip',item:'workshop_tools:wrench',operation:'append',value:'右击使用'};
+const actions=[{kind:'remove',query:'workshop_tools'},{kind:'patch',title:'工坊扳手中文修复',edits:[edit,tooltip]}];
 const calls=[];
 let rejectPlan=false;
 const model=http.createServer(async(req,res)=>{
@@ -100,10 +101,22 @@ try{
   const files=workbench.getByRole('region',{name:'文件预览'});
   await files.getByRole('button',{name:/assets\/workshop_tools\/lang\/zh_cn\.json/}).click();
   assert.match(await files.getByLabel(/文件内容/).innerText(),/工坊扳手/);
+  await files.getByRole('button',{name:/TooltipRules\.java$/}).click();
+  assert.match(await files.getByLabel(/文件内容/).innerText(),/ItemTooltipEvent/);
+  await files.getByRole('button',{name:/tooltip-rules\.json$/}).click();
+  const rules=JSON.parse(await files.getByLabel(/文件内容/).innerText());
+  assert.ok(rules.some(rule=>rule.item==='workshop_tools:wrench'&&rule.operation==='append'&&rule.value==='右击使用'));
   assert.deepEqual(await fs.readdir(mods),[existingFile]);
+  await button('确认安装修复模组').scrollIntoViewIfNeeded();
   await capture('client-patch-preview');
   await button('确认安装修复模组').click();await button('撤销这项改动').waitFor();
   assert.equal((await fs.readdir(mods)).filter(n=>n.endsWith('.jar')).length,2);
+  await button('移除 workshop_tools').click();await button('确认移除').click();
+  const undos=workbench.getByRole('region',{name:'可撤销的改动'});
+  const removed=undos.locator('.assistant-repair-undo').filter({hasText:'移除模组'});
+  await removed.getByRole('button').waitFor();assert.equal(await button('撤销这项改动').count(),2);
+  await removed.getByRole('button').click();await removed.waitFor({state:'hidden'});
+  assert.deepEqual(await fs.readFile(existing),bytes);
   await button('撤销这项改动').click();await button('撤销这项改动').waitFor({state:'hidden'});
   assert.deepEqual((await fs.readdir(mods)).filter(n=>n.endsWith('.jar')),[existingFile]);
   const input=workbench.getByRole('textbox',{name:'希望怎样调整这个实例？'});
@@ -124,7 +137,7 @@ try{
   await workbench.getByRole('radio',{name:'恢复已移除'}).check();
   await workbench.getByLabel('查找已移除的模组').fill('workshop');await button('查找候选').click();await button('确认恢复').click();
   await workbench.getByRole('region',{name:'操作确认'}).waitFor({state:'hidden'});assert.deepEqual(await fs.readFile(existing),bytes);assert.equal(calls.length,2);
-  console.log('Windows 原生模组助手通过：两种工作区、权限与密钥、付费前预览、拒绝无写入、改名模组识别及可逆移除、客户端模组源码预览/安装/撤销、错误模型输出、免模型费用的查找恢复。');
+  console.log('Windows 原生模组助手通过：两种工作区、权限与密钥、付费前预览、拒绝无写入、改名模组识别及可逆移除、翻译与物品提示 Java 源码/规则预览、安装及连续撤销两项改动、错误模型输出、免模型费用的查找恢复。');
 }catch(e){
   if(page){await capture('mod-workbench-failure').catch(()=>{});console.error(await page.locator('body').innerText().then(s=>s.slice(-1600)).catch(()=>''));}
   throw e;
