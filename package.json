@@ -51,6 +51,7 @@
     "release:checksums": "node scripts/check-release.mjs",
     "assets:prepare": "npm run assets:sync && node scripts/ensure-linking.mjs",
     "test:desktop:installed": "node scripts/check-installed-modules.mjs",
+    "test:website": "node scripts/check-website.mjs",
     "test:packages": "node scripts/check-platforms.mjs",
     "desktop:build:ia32": "npm run desktop:ui && node scripts/build-worker.mjs --ia32 && node scripts/build-native.mjs --ia32",
     "version:check": "node scripts/version-check.mjs",
