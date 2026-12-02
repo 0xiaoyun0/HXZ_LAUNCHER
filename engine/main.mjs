@@ -15,6 +15,7 @@ import {musicAccount} from './music-account.mjs';
 import {cardPlugins} from './plugins.mjs';
 import {communityExtension} from './community-extension.mjs';
 import {preflight} from './preflight.mjs';
+import {launcherAssistant} from './assistant.mjs';
 import {createPeerTransport} from './rtc.mjs';
 import pkg from '../package.json';
 
@@ -41,7 +42,12 @@ const latency=createLatencyMonitor({targets:async()=>monitorEndpoints(await (awa
 const updater=engine.then(service=>updates({home,version:pkg.version,architecture:process.arch,installed,channel:__HXZ_UPDATE_CHANNEL__,emit,isBusy:()=>service.isBusy(),launch:input=>host('update.install',input)}));
 const officialExtensions=new Map(Object.entries(__HXZ_OFFICIAL_EXTENSIONS__).map(([id,definition])=>[id,communityExtension({home,choose,id,definition,emit})]));
 const cards=cardPlugins({home,choose,emit,safeMode:process.env.HXZ3_SAFE_MODE==='1',request:async()=>{throw Error('请从本机导入卡片');}});
+const checkInstance=async id=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]});
+const assistant=launcherAssistant({home,seal:bytes=>vault('vault.seal',bytes),open:bytes=>vault('vault.open',bytes),
+  crash:async()=>(await engine).invoke('diagnostics.current'),instance:checkInstance});
 const local={
+  'assistant.status':assistant.status, 'assistant.save':assistant.save, 'assistant.forget':assistant.forget,
+  'assistant.preview':assistant.preview, 'assistant.ask':assistant.ask, 'assistant.cancel':assistant.cancel,
   'profile.cards':()=>legacyCardPackage(previousAppData),
   'profile.look':async input=>legacyAppearance(previousAppData,home,await engine,input?.apply===true,input?.scope),
   'launcher.releases':()=>launcherReleases(),
@@ -49,7 +55,7 @@ const local={
   'external.open':input=>host('url.open',input),
   'window.control':input=>host('window.control',input),
   'renderer.diagnostic':async input=>(await engine).invoke('errors.report',{category:'interface',message:String(input.message||'').slice(0,1000)}),
-  'instance.preflight':async({id})=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]}),
+  'instance.preflight':({id})=>checkInstance(id),
   'profile.import':async()=>importPreferences(home,choose,await engine),
   'monitor.status':()=>monitorStatus(),'monitor.latency':input=>latency.measure('main',input),'monitor.cancel':input=>latency.cancel('main',input.requestId),
   'rtc.event':input=>rtc.event(input),

@@ -1,6 +1,7 @@
 import {Link,useSearchParams} from 'react-router-dom';
 import {settingsTabs,SettingsLayout} from './SettingsLayout';
 import {SettingsSection} from './SettingsSection';
+import {AssistantSettings} from './AssistantSettings';
 import {StartupPreference} from './Workspaces';
 import {ArchiveSignalPreference} from '../ArchiveSignal';
 import {AppearanceSettings} from './AppearanceSettings';
@@ -50,6 +51,7 @@ export function Preferences(){
        <Link className="small-action" to="/support"><LifeBuoy size={16}/>帮助与反馈</Link></>}/>
  </>}
  {current==='network'&&<NetworkPreferences/>}
+ {current==='assistant'&&<AssistantSettings/>}
  {current==='migration'&&<section className="preference-section"><h2>资料迁移</h2><div className="setting-line"><span><strong>导入 0.9.2 的设置与游玩记录</strong><small>选择旧资料中的 settings.json，启动器会保留原文件和导入前的备份。</small></span><button className="small-action" disabled={busy} onClick={()=>action(async()=>{const result=await invoke('profile.import');if(!result.cancelled){await reload();notify('已导入 '+result.count+' 项偏好');}})}>导入设置</button></div>{musicEnabled&&<MusicMigration/>}</section>}
  </SettingsLayout>;
 }

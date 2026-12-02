@@ -1,0 +1,15 @@
+.assistant-form,.assistant-guide,.assistant-flow{display:grid;gap:1rem;min-inline-size:0}
+.assistant-form,.assistant-guide{padding:var(--card-inset,1.25rem)}
+.assistant-field{display:grid;gap:.4rem;min-inline-size:0;align-content:start}
+.assistant-field>span,.assistant-flow h3{font-weight:650}
+.assistant-field input,.assistant-field textarea{box-sizing:border-box;inline-size:100%;min-inline-size:0;font:inherit}
+.assistant-field textarea{min-block-size:4.5em;resize:vertical}
+.assistant-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem}
+.assistant-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+.assistant-note,.assistant-flow p,.assistant-flow h3{margin:0;overflow-wrap:anywhere}
+.assistant-note{color:var(--muted)}
+.assistant-destination{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.25rem .75rem;align-items:baseline}
+.assistant-destination span{color:var(--muted)}
+.assistant-destination strong{overflow-wrap:anywhere}
+.assistant-document{margin:0;padding:.9rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius,.6rem)}
+.assistant-guide .choice-group{max-inline-size:100%;flex-wrap:wrap}
