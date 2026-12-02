@@ -139,6 +139,15 @@ try{
   assert.deepEqual(initialImages,[],'首次打开不下载配图');
   assert.equal(await page.locator('.town-hall-cover').count(),0,'首次打开使用简洁大厅');
   assert.equal(await page.locator('.town-server-mark svg').count(),3);
+  for(const selector of ['.town-section-bar > a','[data-home-card="notices"] h2']){
+    const gap=await page.locator(selector).first().evaluate(el=>{
+      const icon=el.querySelector('svg');
+      const label=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
+      const text=document.createRange();text.selectNodeContents(label);
+      return text.getBoundingClientRect().left-icon.getBoundingClientRect().right;
+    });
+    assert.ok(gap>=4&&gap<=18,'图标与文字的实际间距 '+selector+' '+gap);
+  }
   for(const [width,height] of [[320,720],[360,800],[412,915],[800,420]]){
     await page.setViewportSize({width,height});
     const indicator=await page.locator('.town-nav').evaluate(bar=>{

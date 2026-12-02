@@ -84,6 +84,10 @@ html, body, #root { height: 100%; min-width: 0; margin: 0; }
 .town-section-bar { display:flex; justify-content:center; gap:.22rem; padding:.28rem var(--town-gutter); background:var(--town-card); border-bottom:1px solid var(--town-line); }
 .town-section-bar a,.town-section-bar button { flex:1 1 0; max-width:10rem; min-width:0; min-height:var(--town-touch); display:flex; align-items:center; justify-content:center; gap:.35rem; padding:.24rem; border:0; border-radius:.65rem; background:transparent; color:var(--town-muted); font:inherit; font-size:.85rem; text-decoration:none; }
 .town-section-bar [aria-current=page] { background:var(--town-tint); color:var(--town-key); font-weight:650; }
+/* WebView 83 supports grid gap but silently ignores gap on flex containers. */
+.town-section-bar > a,.town-section-bar > button { display:grid; grid-auto-flow:column; grid-auto-columns:max-content; }
+.town-content .section-heading h2 { column-gap:0; }
+.town-content .section-heading h2 > svg:first-child { margin-inline-end:.55rem; }
 .town-members-slot { display:flex; flex:0 1 auto; align-items:center; min-width:0; }
 .town-members-slot:empty { display:none; }
 .town-members-slot .chat-members-trigger { padding-inline:.65rem; white-space:nowrap; font-variant-numeric:tabular-nums; }
