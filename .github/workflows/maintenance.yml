@@ -31,6 +31,7 @@ jobs:
             apps/community-server/package-lock.json
       - run: npm ci
       - run: npm ci --prefix apps/community-server
+      - run: npm ci --prefix apps/linking
       - run: npm run version:check
       - run: npm run typecheck
       - run: npm test

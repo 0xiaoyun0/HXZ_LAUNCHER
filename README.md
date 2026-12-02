@@ -63,3 +63,5 @@ npm run desktop:build
 ```
 
 x86 使用 `npm run desktop:build:ia32`。制作安装包另需 NSIS，`MAKENSIS` 可指向本机的 `makensis.exe`。安卓版及社区服务有各自的工程入口。[安卓版](apps/android/README.md) · [社区服务端](apps/community-server) · [桌面布局约束](docs/桌面界面约束.md) · [功能与验收](docs/功能与验收.md)
+
+修改程序、排查更新失败或准备接手维护时，可以从[长期维护和验收](docs/长期维护.md)开始。
