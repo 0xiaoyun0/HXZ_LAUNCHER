@@ -30,6 +30,8 @@ jobs:
             apps/linking/package-lock.json
             apps/community-server/package-lock.json
             mobile/web/package-lock.json
+      - name: Select JDK 17 for engine and Android fixtures
+        run: '"JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV'
       - run: npm ci
       - run: npm ci --prefix apps/community-server
       - run: npm ci --prefix apps/linking
@@ -42,10 +44,7 @@ jobs:
       - run: npm run website:build
       - run: npm run test:website
       - run: npm --prefix mobile/web run build
-      - name: Check Android runtime policies with JDK 17
-        run: |
-          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          npm run test:android:policies
+      - run: npm run test:android:policies
       - run: npm run android:prepare
       - run: npm run test:android:community
 
