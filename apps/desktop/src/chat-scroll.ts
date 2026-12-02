@@ -14,8 +14,8 @@ export function useChatScroll(latest:unknown) {
   const resize=new ResizeObserver(align);resize.observe(el);if(el.firstElementChild)resize.observe(el.firstElementChild);
   const mutation=new MutationObserver(align);mutation.observe(el,{subtree:true,childList:true,characterData:true});
   const release=()=>{if(!dragging.current)return;dragging.current=false;intent.current=performance.now()+200;};
-  window.addEventListener('pointerup',release);el.addEventListener('load',align,true);align();
-  cleanup.current=()=>{resize.disconnect();mutation.disconnect();cancelAnimationFrame(frame.current);window.removeEventListener('pointerup',release);el.removeEventListener('load',align,true);};
+  window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release);el.addEventListener('load',align,true);align();
+  cleanup.current=()=>{resize.disconnect();mutation.disconnect();cancelAnimationFrame(frame.current);window.removeEventListener('pointerup',release);window.removeEventListener('pointercancel',release);el.removeEventListener('load',align,true);};
  },[align]);
  useLayoutEffect(()=>{align();},[latest,align]);
  useLayoutEffect(()=>()=>cleanup.current(),[]);
@@ -24,6 +24,13 @@ export function useChatScroll(latest:unknown) {
   onWheel:(e:React.WheelEvent)=>{intent.current=performance.now()+350;if(e.deltaY<0)chatView.atBottom=false;},
   onPointerDown:()=>{dragging.current=true;intent.current=performance.now()+350;},
   onKeyDown:(e:React.KeyboardEvent)=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key)){intent.current=performance.now()+350;if(['ArrowUp','PageUp','Home'].includes(e.key))chatView.atBottom=false;}},
-  onScroll:()=>{const el=list.current;if(!el)return;chatView.scrollTop=el.scrollTop;if(dragging.current||performance.now()<intent.current)chatView.atBottom=el.scrollHeight-el.clientHeight-el.scrollTop<48;else if(chatView.atBottom)align();}
+  onScroll:()=>{
+   const el=list.current;if(!el)return;
+   const previous=chatView.scrollTop;
+   chatView.scrollTop=el.scrollTop;
+   const atEnd=el.scrollHeight-el.clientHeight-el.scrollTop<48;
+   // WebView can move focus or a scrollbar without dispatching wheel or pointer events.
+   if(atEnd||dragging.current||performance.now()<intent.current||el.scrollTop<previous)chatView.atBottom=atEnd;
+  }
  };
 }

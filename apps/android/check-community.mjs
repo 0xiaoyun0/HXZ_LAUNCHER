@@ -190,6 +190,13 @@ try{
   const header=await sheet.locator('header').boundingBox();
   const sheetBox=await sheet.boundingBox();
   assert.ok(sheetBox.x<=1&&Math.abs(sheetBox.width-390)<=1&&Math.abs(sheetBox.y+sheetBox.height-844)<=1,'手机面板贴合两侧与底边');
+  const headerPoint={x:header.x+header.width/2,y:header.y+12};
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[headerPoint]});
+  for(const offset of [32,3]){
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...headerPoint,y:headerPoint.y+offset}]});
+  }
+  assert.ok(await sheet.evaluate(el=>parseFloat(el.style.getPropertyValue('--sheet-drag'))<=3),'手指返回起点时面板同步复位');
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await swipe(header.x+header.width/2,header.y+12,0,100);
   await sheet.waitFor({state:'hidden'});
   await touch.detach();

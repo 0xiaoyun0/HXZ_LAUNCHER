@@ -79,7 +79,9 @@ export function useTownSheetGesture(){
     const move=(event:PointerEvent)=>{
       if(!sheet||contact!==event.pointerId)return;
       travel=Math.max(0,event.clientY-start);
-      if(travel>5){sheet.dataset.dragging='true';sheet.style.setProperty('--sheet-drag',Math.round(travel*.66)+'px');}
+      if(travel<=5&&!sheet.dataset.dragging)return;
+      sheet.dataset.dragging='true';
+      sheet.style.setProperty('--sheet-drag',Math.round(travel*.66)+'px');
     };
     const up=(event:PointerEvent)=>{
       if(!sheet||contact!==event.pointerId)return;
