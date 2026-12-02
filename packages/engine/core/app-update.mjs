@@ -12,11 +12,16 @@ export async function launcherReleases(){
   if(releaseLogCache.length&&Date.now()-releaseLogAt<45000)return releaseLogCache;
   if(releaseLogPending)return releaseLogPending;
   releaseLogPending=(async()=>{
-    const signed=discoverRelease().then(({info})=>[{version:info.version,title:info.releaseName,body:info.releaseNotes,date:info.releaseDate,url:RELEASE_ROOT+'/tag/v'+info.version}]);
+    const signed=discoverRelease().then(({info})=>[{version:info.version,title:info.releaseName,body:info.releaseNotes,date:info.releaseDate,url:RELEASE_ROOT+'/tag/v'+info.version+(info.windowsBuild?'-windows.'+info.windowsBuild:'')}]);
     const api=Promise.any(UPDATE_SOURCES.map(async source=>{
       const batch=await fetchUpdateJSON(source.prefix+'https://api.github.com/repos/0xiaoyun0/HXZ_LAUNCHER/releases?per_page=20&page=1&t='+Math.floor(Date.now()/45000),{timeout:4000});
       if(!Array.isArray(batch))throw Error('更新日志格式无效');
-      const items=batch.filter(x=>!x.draft&&!x.prerelease&&/^v?\d+\.\d+\.\d+$/.test(x.tag_name)).map(x=>({version:x.tag_name.replace(/^v/,''),title:String(x.name||x.tag_name).slice(0,300),body:String(x.body||'暂无更新说明').slice(0,30000),date:x.published_at,url:RELEASE_ROOT+'/tag/v'+x.tag_name.replace(/^v/,'')}));
+      const items=batch.flatMap(x=>{
+        if(x.draft||x.prerelease)return [];
+        const desktop=/^v?(\d+\.\d+\.\d+)(?:-windows\.[1-9]\d{0,5})?$/.exec(x.tag_name);
+        if(!desktop)return [];
+        return [{version:desktop[1],title:String(x.name||x.tag_name).slice(0,300),body:String(x.body||'暂无更新说明').slice(0,30000),date:x.published_at,url:RELEASE_ROOT+'/tag/'+x.tag_name}];
+      });
       if(!items.length)throw Error('暂无更新日志');return items;
     }));
     // Return the first useful response. The signed latest entry continues to refresh

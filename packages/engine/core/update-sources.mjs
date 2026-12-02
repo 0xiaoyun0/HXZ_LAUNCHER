@@ -48,7 +48,9 @@ export function verifyRelease(envelope, publicKey = UPDATE_PUBLIC_KEY, arch = pr
     files: [{ url: file.url, sha512: file.sha512, size: file.size }],
     releaseDate: info.releaseDate,
     releaseNotes: info.releaseNotes,
-    releaseName: `幻想镇启动器 ${info.version}`
+    releaseName: `幻想镇启动器 ${info.version}`,
+    ...(Number.isSafeInteger(info.windowsBuild) && info.windowsBuild > 0 && info.windowsBuild <= 999999
+      ? { windowsBuild: info.windowsBuild } : {})
   };
 }
 export async function fetchUpdateJSON(

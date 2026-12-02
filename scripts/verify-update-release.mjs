@@ -20,6 +20,10 @@ export function assertChannelAdvance(previous,next,name){
 
 export async function verifyUpdateRelease(dir,version){
   await verifyCommunityRelease(dir,version);
+  await verifyDesktopRelease(dir,version);
+}
+
+export async function verifyDesktopRelease(dir,version){
   for(const arch of ['x64','ia32']){
     const feed=arch==='x64'?'latest.json':'latest-ia32.json';
     const envelope=JSON.parse(await fs.readFile(path.join(dir,'updates',feed),'utf8'));

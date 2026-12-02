@@ -57,7 +57,7 @@ export async function publishedAsset(stable,name) {
   const item=stable.assets.find(asset=>asset.name===name);
   assert.match(item?.digest??'',/^sha256:[0-9a-f]{64}$/,name+' 缺少已发布的摘要');
   assert.ok(item.size>0&&item.size<262144,name);
-  assert.match(stable.tag_name,/^v\d+\.\d+\.\d+(?:-build\.\d+)?$/);
+  assert.match(stable.tag_name,/^v\d+\.\d+\.\d+(?:-(?:build|windows)\.\d+)?$/);
   const root=path.resolve('release',stable.tag_name.slice(1));
   const folders=[process.env.HXZ_COMPAT_FEEDS,path.join(root,'github-android'),path.join(root,'github-draft')].filter(Boolean);
   const matches=bytes=>bytes?.length===item.size&&'sha256:'+createHash('sha256').update(bytes).digest('hex')===item.digest;
