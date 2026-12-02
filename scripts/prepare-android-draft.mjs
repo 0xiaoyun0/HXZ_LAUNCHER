@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {verify,X509Certificate} from 'node:crypto';
+import {X509Certificate} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {androidRelease,apkName,supportedAbis} from '../apps/android/release-info.mjs';
 import {verifyRelease} from '../packages/engine/core/update-sources.mjs';
 import {updateManifest} from '../apps/community-server/src/update-trust.mjs';
-import {androidFeed,legacyFclFeed,assertAndroidSuccessor,prepareAndroidFeed,publishedAsset,readAndroidFeed,sha256} from './android-update-index.mjs';
+import {androidFeed,legacyFclFeed,assertAndroidSuccessor,prepareAndroidFeed,publishedAsset,readAndroidFeed,readLegacyAndroidFeed,sha256} from './android-update-index.mjs';
 
 // A mobile-only tag still becomes GitHub's latest release for every platform.
 const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -37,7 +37,7 @@ for(const name of ['latest.json','latest-ia32.json','community-update.json','and
   if(name.startsWith('latest'))verifyRelease(envelope,undefined,name==='latest.json'?'x64':'ia32');
   else if(name==='community-update.json')updateManifest(envelope);
   else if(name===legacyFclFeed)readAndroidFeed(bytes);
-  else assert.ok(verify('sha256',Buffer.from(envelope.payload,'base64'),certificate.publicKey,Buffer.from(envelope.signature,'base64')),name+' 签名无效');
+  else readLegacyAndroidFeed(bytes,certificate);
   await add(name,bytes);
 }
 const archive='HXZ-Launcher-'+info.id+'-source.zip';

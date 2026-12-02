@@ -83,7 +83,10 @@ internal class TownAppUpdates(private val host: TownCommunityActivity) {
                     if (fresh != null) {
                         val candidate = TownUpdateRelease.verify(host, fresh.first)
                         if (candidate.code >= prefs.getInt("target", 0) || raw == null) {
-                            if (candidate.code != prefs.getInt("target", 0)) forgetDownload()
+                            if (candidate.code != prefs.getInt("target", 0)) {
+                                forgetDownload()
+                                prefs.edit().remove("retryPrefix").remove("downloadPrefix").remove("alternate").remove("installPermission").apply()
+                            }
                             raw = fresh.first
                             prefs.edit().putString("manifest", raw).putString("prefix", fresh.second).putInt("target", candidate.code).apply()
                         }
@@ -148,6 +151,7 @@ internal class TownAppUpdates(private val host: TownCommunityActivity) {
                             part.renameTo(file)
                         } catch (_: Exception) { false } finally { part.delete() }
                     }
+                    if (id != current) return
                     forgetDownload()
                     if (!ok) { failed(release, "安装包校验未通过，或手机空间不足。请腾出空间后重新下载。"); return }
                     prompted = 0
@@ -173,8 +177,9 @@ internal class TownAppUpdates(private val host: TownCommunityActivity) {
 
     private fun enqueue(release: TownUpdateRelease, automatic: Boolean) {
         if (id >= 0) return
+        val preferred = prefs.getString("prefix", "").orEmpty()
+        val prefix = prefs.getString("retryPrefix", null) ?: preferred
         try {
-            val prefix = if (prefs.getBoolean("alternate", false)) UPDATE_MIRROR else prefs.getString("prefix", "").orEmpty()
             val request = DownloadManager.Request(Uri.parse(prefix + release.url))
                 .setTitle("幻想镇 " + release.label).setDescription("下载应用更新")
                 .setMimeType("application/vnd.android.package-archive")
@@ -182,10 +187,11 @@ internal class TownAppUpdates(private val host: TownCommunityActivity) {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalFilesDir(host, Environment.DIRECTORY_DOWNLOADS, release.filename)
             val job = downloads.enqueue(request)
-            prefs.edit().putLong("download", job).putBoolean("automaticTask", automatic).remove("hold").apply()
+            prefs.edit().putLong("download", job).putString("downloadPrefix", prefix)
+                .putBoolean("automaticTask", automatic).remove("hold").apply()
             if (!automatic || manualPending) toast("已开始下载，可在「我的 → 应用更新」查看。")
             resume()
-        } catch (_: Exception) { failed(release, "系统下载服务暂不可用，可重试或从正式发布页下载。") }
+        } catch (_: Exception) { failed(release, "系统下载服务暂不可用，可重试或从正式发布页下载。", prefix) }
     }
 
     private fun forgetDownload() {
@@ -193,8 +199,10 @@ internal class TownAppUpdates(private val host: TownCommunityActivity) {
         prefs.edit().remove("download").remove("automaticTask").apply()
     }
 
-    private fun failed(release: TownUpdateRelease, message: String) {
-        prefs.edit().putInt("hold", release.code).putBoolean("alternate", !prefs.getBoolean("alternate", false)).apply()
+    private fun failed(release: TownUpdateRelease, message: String,
+                       attempted: String = prefs.getString("downloadPrefix", prefs.getString("prefix", "")).orEmpty()) {
+        prefs.edit().putInt("hold", release.code)
+            .putString("retryPrefix", if (attempted == UPDATE_MIRROR) "" else UPDATE_MIRROR).apply()
         prompted = release.code
         if (foreground) problem(message)
     }

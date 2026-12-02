@@ -5,17 +5,31 @@ import {Transform} from 'node:stream';
 import {createHash,createPublicKey,randomUUID,verify} from 'node:crypto';
 import path from 'node:path';
 import semver from 'semver';
-import {verifyRelease,RELEASE_ROOT} from '../packages/engine/core/update-sources.mjs';
+import {verifyRelease,RELEASE_ROOT,UPDATE_SOURCES} from '../packages/engine/core/update-sources.mjs';
 
 const maximum=512*1024*1024;
 const remote=value=>{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('更新源必须使用 HTTPS');return u.href;};
 export function updates({home,version,architecture,channel,installed,launch,isBusy,emit,fetcher=fetch}) {
- let manifest,active,timer,autoChecked=false;
+ let manifest,active,timer;
+ const official=channel?.format==='legacy092' && channel.url===RELEASE_ROOT+'/latest/download/'+(architecture==='ia32'?'latest-ia32.json':'latest.json');
+ const prefixes=official?['',...UPDATE_SOURCES.map(source=>source.prefix).filter(Boolean)]:[''];
  let state={version,installed:!!channel&&installed,distribution:installed?'setup':'portable',managed:!!channel&&installed,phase:channel&&installed?'尚未检查':'本地测试版',available:false,ready:false,percent:0};
  const set=change=>{state={...state,...change};emit({type:'app-update',...state});return {...state};};
  const dir=path.join(home,'updates'),target=()=>path.join(dir,manifest.sha256+'.exe');
- async function readManifest(){
-   const response=await fetcher(remote(channel.url),{signal:AbortSignal.timeout(12000),redirect:'follow'});
+ async function withSources(operation){
+   let last;
+   for(const prefix of prefixes){
+     try{return await operation(prefix);}catch(error){
+       if(['EACCES','EPERM','ENOSPC','EROFS','EMFILE','ENFILE'].includes(error.code))throw error;
+       last=error;
+     }
+   }
+   if(last instanceof SyntaxError)throw Error('更新源返回了无效的清单，请稍后重新检查',{cause:last});
+   if(last instanceof TypeError||last?.name==='TimeoutError'||last?.name==='AbortError')throw Error('暂时连不上更新源，请检查网络后重试',{cause:last});
+   throw last;
+ }
+ async function readManifest(prefix){
+   const response=await fetcher(remote(prefix+channel.url),{signal:AbortSignal.timeout(8000),redirect:'follow',headers:{'Cache-Control':'no-cache'}});
    if(response.url)remote(response.url);
    if(!response.ok){await response.body?.cancel();throw Error('更新源暂时不可用，稍后可以重新检查');}
    let length=0;const chunks=[];for await(const chunk of response.body){length+=chunk.length;if(length>256*1024)throw Error('更新清单过大');chunks.push(chunk);}
@@ -37,21 +51,26 @@ export function updates({home,version,architecture,channel,installed,launch,isBu
  }
  async function validFile(){if(!manifest)return false;try{const file=target(),stat=await fs.stat(file);if(stat.size!==manifest.size)return false;const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex')===manifest.sha256;}catch{return false;}}
  async function check(){
-   const next=await readManifest();manifest=next;
+   const next=await withSources(readManifest);manifest=next;
    const ready=await validFile();
    return set({phase:ready?'更新已下载':next?'发现新版本':'已是最新版本',version:next?.version||version,available:!!next,ready,percent:ready?100:0});
  }
  async function download(){
    if(!manifest)await check();if(!manifest)return {...state};if(await validFile())return set({phase:'更新已下载',ready:true,percent:100});
-   await fs.mkdir(dir,{recursive:true});const temp=path.join(dir,randomUUID()+'.part');
+   await fs.mkdir(dir,{recursive:true});return withSources(downloadFrom);
+ }
+ async function downloadFrom(prefix){
+   const temp=path.join(dir,randomUUID()+'.part');
+   const controller=new AbortController();
+   const stalled=setTimeout(()=>controller.abort(Error('下载停滞，请检查网络后重试')),45000);
    try{
-     const response=await fetcher(manifest.url,{signal:AbortSignal.timeout(180000),redirect:'follow'});
+     const response=await fetcher(prefix+manifest.url,{signal:controller.signal,redirect:'follow'});
      if(!response.ok){await response.body?.cancel();throw Error('安装包下载失败，可以重新下载');}if(response.url)remote(response.url);
      let count=0,last=-1;const h=createHash('sha256'),legacy=manifest.sha512?createHash('sha512'):null;
-     await pipeline(response.body,new Transform({transform(chunk,_,cb){count+=chunk.length;if(count>manifest.size){cb(Error('更新内容超过清单大小'));return;}h.update(chunk);legacy?.update(chunk);const pct=Math.floor(100*count/manifest.size);if(pct!==last){last=pct;set({phase:'正在下载',percent:pct});}cb(null,chunk);}}),createWriteStream(temp,{flags:'wx'}));
+     await pipeline(response.body,new Transform({transform(chunk,_,cb){stalled.refresh();count+=chunk.length;if(count>manifest.size){cb(Error('更新内容超过清单大小'));return;}h.update(chunk);legacy?.update(chunk);const pct=Math.floor(100*count/manifest.size);if(pct!==last){last=pct;set({phase:'正在下载',percent:pct});}cb(null,chunk);}}),createWriteStream(temp,{flags:'wx'}),{signal:controller.signal});
      if(count!==manifest.size||h.digest('hex')!==manifest.sha256||(legacy&&legacy.digest('base64')!==manifest.sha512))throw Error('安装包完整性校验失败');
      await fs.rename(temp,target());return set({phase:'更新已下载',ready:true,percent:100});
-   }finally{await fs.rm(temp,{force:true});}
+   }finally{clearTimeout(stalled);await fs.rm(temp,{force:true});}
  }
  async function invoke(action){
    if(action==='app-update.status')return {...state};
@@ -73,10 +92,17 @@ export function updates({home,version,architecture,channel,installed,launch,isBu
      throw e;
    }finally{active=false;}
  }
+ function schedule(delay){
+   const job=setTimeout(async()=>{
+     let next=6*3600000;
+     try{await invoke('app-update.check');}catch{next=5*60000;}
+     // A preference change may have cancelled or replaced this check while it awaited the network.
+     if(timer===job)schedule(next);
+   },delay);
+   timer=job;job.unref?.();
+ }
  return {invoke,autoCheck(enabled){
-   if(!enabled){clearTimeout(timer);timer=undefined;autoChecked=false;return;}
-   if(state.managed&&!autoChecked&&!timer){
-     timer=setTimeout(()=>{timer=undefined;autoChecked=true;void invoke('app-update.check').catch(()=>{});},4500);timer.unref?.();
-   }
+   if(!enabled){clearTimeout(timer);timer=undefined;}
+   else if(state.managed&&!timer)schedule(4500);
  }};
 }

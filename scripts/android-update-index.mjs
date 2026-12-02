@@ -10,6 +10,13 @@ import {verifyReleaseApk} from '../apps/android/verify-apk.mjs';
 
 export const androidFeed = 'android-build-latest.json';
 export const legacyFclFeed = 'android-fcl-latest.json';
+export function readLegacyAndroidFeed(bytes,certificate) {
+  const raw=JSON.parse(bytes);
+  assert.equal(createHash('sha256').update(certificate.raw).digest('hex'),releaseSigner);
+  const data=Buffer.from(raw.payload,'base64');
+  assert.ok(verify('sha256',data,certificate.publicKey,Buffer.from(raw.signature,'base64')),'旧安卓更新清单签名无效');
+  return JSON.parse(data);
+}
 export async function sha256(file) {
   const hash=createHash('sha256');
   for await (const bytes of createReadStream(file)) hash.update(bytes);
