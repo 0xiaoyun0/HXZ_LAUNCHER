@@ -12,7 +12,7 @@ export function AssistantSettings(){
   const [pending,setPending]=useState(true),[feedback,setFeedback]=useState(''),[error,setError]=useState('');
   const [confirmClear,setConfirmClear]=useState(false);
   const [topic,setTopic]=useState<GuideTopic>('memory'),[question,setQuestion]=useState('');
-  const input=useRef<HTMLInputElement>(null),logsInput=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
+  const input=useRef<HTMLInputElement>(null),logsInput=useRef<HTMLInputElement>(null),modsInput=useRef<HTMLInputElement>(null),generation=useRef(0),saving=useRef(false);
   const [policyFeedback,setPolicyFeedback]=useState(''),[policyFailure,setPolicyFailure]=useState('');
   const adopt=useCallback((data:AssistantStatus)=>{
     setStatus(data);setEndpoint(data.endpoint);setModel(data.model);
@@ -29,7 +29,8 @@ export function AssistantSettings(){
   useEffect(()=>{
     if(status&&location.state?.focusAssistantKey)input.current?.focus();
     if(status&&location.state?.focusAssistantPolicy)logsInput.current?.focus();
-  },[!!status,location.key,location.state?.focusAssistantKey,location.state?.focusAssistantPolicy]);
+    if(status&&location.state?.focusAssistantMods)modsInput.current?.focus();
+  },[!!status,location.key,location.state?.focusAssistantKey,location.state?.focusAssistantPolicy,location.state?.focusAssistantMods]);
   const newService=!!status&&endpoint.trim()!==status.endpoint;
   async function persist(forget=false){
     if((!status&&!forget)||saving.current)return;
@@ -106,6 +107,12 @@ export function AssistantSettings(){
       <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={permissions.repairs}
         onChange={e=>policy({permissions:{repairs:e.target.checked}})}/><span><strong>允许确认后修复模组依赖</strong>
         <small>在本机核对文件或候选版本，确认后再更改。无需 AI 密钥。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" ref={modsInput} disabled={pending} checked={!!permissions.manageMods}
+        onChange={e=>policy({permissions:{manageMods:e.target.checked}})}/><span><strong>允许助手管理实例模组</strong>
+        <small>可按名称或 AI 方案安装、移除及恢复模组。每次变更都需要你确认。</small></span></label>
+      <label className="assistant-policy-option"><input type="checkbox" disabled={pending} checked={!!permissions.clientPatches}
+        onChange={e=>policy({permissions:{clientPatches:e.target.checked}})}/><span><strong>允许助手生成客户端修复模组</strong>
+        <small>方案可生成当前版本支持的客户端修复内容。先查看文件和作用，再决定是否安装。</small></span></label>
       <div className="assistant-field"><strong>每日自动分析上限</strong><ChoiceGroup label="每日自动分析上限" disabled={pending} value={String(limits.dailyAuto)}
         options={[[ '1','1 次'],['3','3 次'],['5','5 次']]} onChange={v=>policy({limits:{dailyAuto:Number(v)}})}/></div>
       <div className="assistant-field"><strong>每次请求的最大输出</strong><ChoiceGroup label="每次请求的最大输出" disabled={pending} value={String(limits.maxOutput)}

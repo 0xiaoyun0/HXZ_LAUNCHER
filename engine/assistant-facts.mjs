@@ -23,7 +23,7 @@ const kinds = {
   incompatible:'明确声明不兼容', 'declared-conflict':'作者提示可能冲突', 'duplicate-mod':'模组 ID 重复'
 };
 const token = value => typeof value === 'string' && /^[A-Za-z0-9_+.$-]{1,120}$/.test(value) ? value : '';
-function questionText(value) {
+export function questionText(value) {
   if (value == null || value === '') return '';
   if (typeof value !== 'string' || value.length > 320) throw Error('请将问题控制在 320 字以内');
   return sanitizeReport(value, 320)
@@ -55,7 +55,7 @@ function riskFacts(risks) {
   return lines;
 }
 
-function platformFacts(platform) {
+export function platformFacts(platform) {
   if (!platform) return [];
   // Version metadata sometimes falls back to the user's private instance name.
   const facts=[];

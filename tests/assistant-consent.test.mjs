@@ -7,7 +7,7 @@ import {launcherAssistant} from '../engine/assistant.mjs';
 
 const account={endpoint:'https://fixture.invalid/v1',model:'test-model',key:'fixture-only-key'};
 const guide={mode:'guide',topic:'mods'};
-const defaults={autoCrash:false,logs:false,autoCrashLogs:false,repairs:true};
+const defaults={autoCrash:false,logs:false,autoCrashLogs:false,repairs:true,manageMods:false,clientPatches:false};
 const result=(message,usage={prompt_tokens:20,completion_tokens:4})=>Response.json({choices:[{message}],usage});
 const toolCall=(source,extra={})=>({id:'call-'+source,type:'function',function:{name:'read_diagnostic_log',arguments:JSON.stringify({source,...extra})}});
 function gate(){

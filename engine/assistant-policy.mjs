@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {json,noLinks,writeJSON} from '../packages/engine/core/io.mjs';
 
-const defaults={permissions:{autoCrash:false,logs:false,autoCrashLogs:false,repairs:true},limits:{dailyAuto:3,maxOutput:512}};
+const defaults={permissions:{autoCrash:false,logs:false,autoCrashLogs:false,repairs:true,manageMods:false,clientPatches:false},limits:{dailyAuto:3,maxOutput:512}};
 function policyWith(previous,patch,{fromDisk=false}={}) {
   if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('AI 权限设置格式无效');
   if(!fromDisk&&Object.keys(patch).some(k=>!['permissions','limits'].includes(k)))throw Error('未知的 AI 权限设置');

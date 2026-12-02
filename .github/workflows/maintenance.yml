@@ -78,6 +78,10 @@ jobs:
       - if: matrix.arch == 'x64'
         env:
           HXZ3_TEST_ARTIFACTS: ${{ runner.temp }}/desktop-ui
+        run: npm run test:desktop:mod-workbench
+      - if: matrix.arch == 'x64'
+        env:
+          HXZ3_TEST_ARTIFACTS: ${{ runner.temp }}/desktop-ui
         run: npm run test:desktop:layout
       - name: Keep the failing WebView screen and layout measurements
         if: failure() && matrix.arch == 'x64'
@@ -86,6 +90,7 @@ jobs:
           name: desktop-ui-diagnostics
           path: |
             ${{ runner.temp }}/desktop-ui/launcher-last.png
+            ${{ runner.temp }}/desktop-ui/mod-workbench-failure.png
             ${{ runner.temp }}/desktop-ui/layout/results.json
             ${{ runner.temp }}/desktop-ui/layout/dialogs.json
           retention-days: 7

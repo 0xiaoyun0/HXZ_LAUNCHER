@@ -7,7 +7,7 @@ import {AssistantRepairs,type LocalTarget} from './AssistantRepairs';
 import {AssistantLogBrowser,logRange,type LogContext,type LogSelection} from './AssistantLogBrowser';
 import './assistant.css';
 
-export type AssistantPolicy={permissions:{autoCrash:boolean;logs:boolean;autoCrashLogs:boolean;repairs:boolean};limits:{dailyAuto:number;maxOutput:number}};
+export type AssistantPolicy={permissions:{autoCrash:boolean;logs:boolean;autoCrashLogs:boolean;repairs:boolean;manageMods:boolean;clientPatches:boolean};limits:{dailyAuto:number;maxOutput:number}};
 export type AssistantStatus={endpoint:string;model:string;hasKey:boolean}&AssistantPolicy;
 export type GuideTopic='memory'|'mods'|'updates';
 type Request=LogContext&{topic?:GuideTopic;question?:string};

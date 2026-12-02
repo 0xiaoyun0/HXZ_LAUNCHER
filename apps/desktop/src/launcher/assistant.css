@@ -41,3 +41,9 @@
 .assistant-policy-option{padding-block:.5rem}
 .assistant-log-check input,.assistant-policy-option input{flex:none;inline-size:1.1em;block-size:1.1em;accent-color:var(--accent)}
 .assistant-log-view .assistant-document{max-block-size:clamp(9rem,38vh,28rem);overflow:auto;overscroll-behavior:auto}
+.mod-workbench .choice-group{justify-self:start;flex-wrap:wrap;max-inline-size:100%}
+.mod-workbench .assistant-document{min-inline-size:0;max-block-size:clamp(8rem,36vh,28rem);overflow:auto;overscroll-behavior:auto}
+.mod-work-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.mod-work-actions button{max-inline-size:100%;overflow-wrap:anywhere;white-space:normal;text-align:start}
+.mod-work-actions button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-text)}
+.mod-workbench fieldset small,.mod-workbench fieldset code{overflow-wrap:anywhere}

@@ -16,6 +16,10 @@ import {cardPlugins} from './plugins.mjs';
 import {communityExtension} from './community-extension.mjs';
 import {preflight} from './preflight.mjs';
 import {launcherAssistant} from './assistant.mjs';
+import {modPlanningTarget,requireModPermission} from './assistant-mod-planner.mjs';
+import {createAssistantModActions} from './assistant-mod-actions.mjs';
+import {createAssistantClientPatch} from './assistant-client-patch.mjs';
+import {createModWorkshop} from './assistant-mod-workshop.mjs';
 import {createAssistantLogReader} from './assistant-logs.mjs';
 import {createDependencyRepair} from './dependency-repair.mjs';
 import {installVerifiedDependency} from './verified-mod-download.mjs';
@@ -45,22 +49,29 @@ const latency=createLatencyMonitor({targets:async()=>monitorEndpoints(await (awa
 const updater=engine.then(service=>updates({home,version:pkg.version,architecture:process.arch,installed,channel:__HXZ_UPDATE_CHANNEL__,emit,isBusy:()=>service.isBusy(),launch:input=>host('update.install',input)}));
 const officialExtensions=new Map(Object.entries(__HXZ_OFFICIAL_EXTENSIONS__).map(([id,definition])=>[id,communityExtension({home,choose,id,definition,emit})]));
 const cards=cardPlugins({home,choose,emit,safeMode:process.env.HXZ3_SAFE_MODE==='1',request:async()=>{throw Error('请从本机导入卡片');}});
-const checkInstance=async id=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]});
+const snapshot=async()=>(await engine).invoke('state',{localOnly:true});
+const lockInstance=async(id,fn)=>(await engine).withModRepair(id,fn);
+const checkInstance=async id=>preflight(await snapshot(),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]});
 const logReader=createAssistantLogReader({home,context:async (id,scope)=>({
   ...await (await engine).assistantLogContext(id,scope?.mode),update:await (await updater).invoke('app-update.status')
 })});
 const assistant=launcherAssistant({home,seal:bytes=>vault('vault.seal',bytes),open:bytes=>vault('vault.open',bytes),
   crash:async()=>(await engine).invoke('diagnostics.current'),instance:checkInstance,logReader,
+  modTarget:(id,inventory,question)=>modPlanningTarget(snapshot,home,id,inventory,question),
   task:async()=>(await (await engine).assistantLogContext()).failed});
-const repairs=createDependencyRepair({data:home,snapshot:async()=>(await engine).invoke('state',{localOnly:true}),
-  lock:async(id,fn)=>(await engine).withModRepair(id,fn),install:installVerifiedDependency,
+const repairs=createDependencyRepair({data:home,snapshot,lock:lockInstance,install:installVerifiedDependency,
   authorize:async()=>{if(!(await assistant.permissions()).repairs)throw Error('已在 AI 设置中关闭本机修复。可在游戏库手动管理模组');}});
+const modServices={home,snapshot,lock:lockInstance};
+const workshop=createModWorkshop({assistant,
+  mods:createAssistantModActions({...modServices,authorize:async()=>requireModPermission(await assistant.permissions(),'manage')}),
+  patches:createAssistantClientPatch({...modServices,authorize:async()=>requireModPermission(await assistant.permissions(),'patch')})});
 const local={
   'instance.mod-repair.inspect':repairs.inspect,'instance.mod-repair.candidates':repairs.candidates,
   'instance.mod-repair.apply':repairs.apply,'instance.mod-repair.undo':repairs.undo,'instance.mod-repair.cancel':repairs.cancel,
   'assistant.status':assistant.status, 'assistant.save':assistant.save, 'assistant.forget':assistant.forget,
   'assistant.policy':assistant.policy, 'assistant.logs':assistant.logs, 'assistant.logPage':assistant.logPage,
   'assistant.autoCrash':assistant.autoCrash, 'assistant.cancelAuto':assistant.cancelAuto,
+  'assistant.mods.options':workshop.options,'assistant.mods.apply':workshop.apply,'assistant.mods.undo':workshop.undo,
   'assistant.preview':assistant.preview, 'assistant.ask':assistant.ask, 'assistant.cancel':assistant.cancel,
   'profile.cards':()=>legacyCardPackage(previousAppData),
   'profile.look':async input=>legacyAppearance(previousAppData,home,await engine,input?.apply===true,input?.scope),

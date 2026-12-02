@@ -3,6 +3,7 @@ import {useSnapshot} from 'valtio';
 import {FolderOpen,Plus,Search,RefreshCw,Trash2,File,Folder,Upload} from 'lucide-react';
 import {state,task,invoke,bytes,notify} from './model';
 import {Button,IconButton,Toggle,Empty,Modal} from './ui';
+import {ModWorkbenchEntry} from './launcher/ModWorkbench';
 import './instance-files.css';
 
 export const fileSections=[{id:'mods',title:'模组',extension:'.jar'},{id:'resources',title:'资源包',extension:'.zip'},{id:'shaders',title:'光影',extension:'.zip'},{id:'schematics',title:'蓝图',extension:'.nbt'}];
@@ -28,7 +29,10 @@ export function InstanceFiles({id,kind='mods'}:{id:string;kind?:string}){
   onDragOver={e=>{if(dragFiles(e)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect=locked?'none':'copy';}}}
   onDragLeave={e=>{e.preventDefault();e.stopPropagation();if(--depth.current<=0){depth.current=0;setDrag(false);}}}
   onDrop={e=>{e.preventDefault();e.stopPropagation();depth.current=0;setDrag(false);if(locked)return;const files=Array.from(e.dataTransfer.files).map(file=>window.launcher?.filePath(file)||'');if(!files.length||files.some(v=>!v)){setError('无法读取拖入文件，请使用“导入”选择文件');return;}void mutate('import',{files});}}>
-  <div className="instance-files-toolbar"><div className="search"><Search size={16}/><input aria-label={'搜索'+spec.title} placeholder={'搜索'+spec.title+'文件'} value={query} onChange={e=>setQuery(e.target.value)}/></div><Button icon={Plus} tone="solid" disabled={locked} onClick={()=>mutate('import')}>导入</Button><IconButton icon={FolderOpen} label={'打开'+spec.title+'文件夹'} onClick={()=>invoke('instance.files.open',{id,kind})}/><IconButton icon={RefreshCw} label="刷新文件列表" disabled={working||loading} onClick={load}/></div>
+  <div className="instance-files-toolbar"><div className="search"><Search size={16}/><input aria-label={'搜索'+spec.title} placeholder={'搜索'+spec.title+'文件'} value={query} onChange={e=>setQuery(e.target.value)}/></div>
+    <Button icon={Plus} tone="solid" disabled={locked} onClick={()=>mutate('import')}>导入</Button>
+    {kind==='mods'&&<ModWorkbenchEntry key={id} id={id} name={s.instances.find((g:any)=>g.id===id)?.name||id} root={s.settings.gameRoot} disabled={locked} onChanged={load}/>}
+    <IconButton icon={FolderOpen} label={'打开'+spec.title+'文件夹'} onClick={()=>invoke('instance.files.open',{id,kind})}/><IconButton icon={RefreshCw} label="刷新文件列表" disabled={working||loading} onClick={load}/></div>
   <div className="instance-files-summary"><span>{items.length} 个文件 · {items.filter(v=>v.enabled).length} 个已启用</span><span>可拖入 {spec.extension} 文件</span></div>
   {shared&&<p className="inline-notice">此实例未开启隔离，修改会影响共用此游戏目录的实例。</p>}
   {(s.running||t.busy)&&<p className="inline-notice">运行中修改模组和资源可能导致异常，建议退出对应实例或先创建副本。</p>}

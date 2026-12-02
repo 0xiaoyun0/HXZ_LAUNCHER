@@ -7,6 +7,7 @@ import {useData} from '../data';
 import {Modal,Select} from '../ui';
 import {InstancePicker} from './LiteHome';
 import {ChoiceGroup} from './ChoiceControls';
+import {ModWorkbenchEntry} from './ModWorkbench';
 import {resolveSearchQuery} from '../../../../packages/engine/core/resource-query.mjs';
 
 const groups={mod:'mods',resourcepack:'resources',shader:'shaders',datapack:''};
@@ -18,18 +19,21 @@ const none=()=>Promise.resolve([]);
 function SearchStatus({error,retry}:{error:string;retry:()=>void}){
   return <div role="status" className="resource-feedback"><span>{error}</span><button className="text-action" onClick={retry}>重试</button></div>;
 }
-export function ResourceBrowser(){
+export function ResourceBrowser({showModAssistant=false}:{showModAssistant?:boolean}={}){
   const s=useSnapshot(state),t=useSnapshot(task);
   const games=s.instances.filter((g:any)=>g.installed&&!g.error&&!g.placeholder);
   const game=games.find((g:any)=>g.id===s.settings.selectedInstance)||games[0];
   const [picker,setPicker]=useState(false),[kind,setKind]=useState<Kind>('mod'),[q,setQ]=useState(''),[query,setQuery]=useState('');
+  const [inventoryRevision,setInventoryRevision]=useState(0);
   useEffect(()=>{const timer=setTimeout(()=>setQuery(q.trim()),300);return()=>clearTimeout(timer);},[q]);
   return <div className="resource-browser">
     <div className="resource-target"><Box aria-hidden/><div><small>目标实例</small><strong>{game?.name||'尚无已安装实例'}</strong>{game&&<small>{[game.version===game.name||game.version===game.id?'':game.version,game.loader].filter(Boolean).join(' · ')}</small>}</div>
+      {showModAssistant&&kind==='mod'&&game&&<ModWorkbenchEntry key={game.id} id={game.id} name={game.name} root={s.settings.gameRoot} disabled={t.busy}
+        onChanged={()=>setInventoryRevision(n=>n+1)}/>}
       <button className="small-action" disabled={!games.length||t.busy} onClick={()=>setPicker(true)}>切换实例</button></div>
     <div className="resource-toolbar"><ChoiceGroup label="资源类型" value={kind} onChange={v=>setKind(v as Kind)} options={[[ 'mod','模组'],['resourcepack','材质包'],['shader','光影'],['datapack','数据包']]}/>
     <form className="resource-search" role="search" onSubmit={e=>{e.preventDefault();setQuery(q.trim());}}><label><Search size={17}/><input aria-label="搜索本地和在线资源" type="search" value={q} placeholder="搜索名称、项目 ID 或本地文件名" onChange={e=>setQ(e.target.value)}/></label><button className="small-action">搜索</button></form></div>
-    {game?<InventoryResults key={[s.settings.gameRoot,game.id,kind].join('|')} instance={game.id} kind={kind} query={query}/>:<p role="status">先在「游戏版本」安装游戏，或选择已有游戏的目录。</p>}
+    {game?<InventoryResults key={[s.settings.gameRoot,game.id,kind,inventoryRevision].join('|')} instance={game.id} kind={kind} query={query}/>:<p role="status">先在「游戏版本」安装游戏，或选择已有游戏的目录。</p>}
     {picker&&<InstancePicker initialSearch="" games={games} current={game?.id} close={()=>setPicker(false)}/>}
   </div>;
 }
