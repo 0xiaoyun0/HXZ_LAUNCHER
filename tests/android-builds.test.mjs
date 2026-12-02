@@ -22,3 +22,10 @@ test('发布拒绝重复安装序号、构建号倒退和非法构建资料',()=
   for(const number of [0,2.5,'2',2_100_000_001])assert.throws(()=>androidRelease({androidBuild:{version:'0.10.0',number,versionCode:100101}}));
   assert.throws(()=>androidRelease({androidBuild:{version:'0.10.0+2',number:2,versionCode:100101}}));
 });
+
+test('首个编号的 0.10.1 构建可从旧 0.10.1 和 0.10.0 构建 2 升级',()=>{
+  const candidate=androidRelease({androidBuild:{version:'0.10.1',number:1,versionCode:100102}});
+  assertAndroidSuccessor({version:'0.10.1',versionCode:androidVersionCode('0.10.1')},candidate);
+  assertAndroidSuccessor({version:'0.10.0',build:2,versionCode:100101},candidate);
+  assert.throws(()=>assertAndroidSuccessor(candidate,{...candidate,versionCode:100103}));
+});

@@ -8,8 +8,8 @@
 | --- | --- |
 | 大多数 Windows 电脑 | [Windows x64 · 0.10.0](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.0/HXZ-Launcher-0.10.0-x64.exe) |
 | 32 位 Windows | [Windows x86（32 位）· 0.10.0](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.0/HXZ-Launcher-0.10.0-ia32.exe) |
-| 64 位安卓手机或平板 | [Android ARM64 · 0.10.0 构建 2](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.0-build.2/HXZ-FCL-0.10.0-build.2-arm64-v8a-release.apk) |
-| x86_64 安卓设备或模拟器 | [Android x86_64 · 0.10.0 构建 2](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.0-build.2/HXZ-FCL-0.10.0-build.2-x86_64-release.apk) |
+| 64 位安卓手机或平板 | [Android ARM64 · 0.10.1 构建 1](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.1-build.1/HXZ-FCL-0.10.1-build.1-arm64-v8a-release.apk) |
+| x86_64 安卓设备或模拟器 | [Android x86_64 · 0.10.1 构建 1](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/download/v0.10.1-build.1/HXZ-FCL-0.10.1-build.1-x86_64-release.apk) |
 
 Windows 安装后，从桌面的「幻想镇 3rd」打开。便携版和可选扩展见 [Windows 正式版下载页](https://github.com/0xiaoyun0/HXZ_LAUNCHER/releases/tag/v0.10.0)。
 

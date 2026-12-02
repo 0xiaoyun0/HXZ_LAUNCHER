@@ -50,7 +50,7 @@ export function assertAndroidSuccessor(previous,next) {
     return;
   }
   assert.ok(next.versionCode>previous.versionCode,'安卓安装序号必须大于上一个正式包');
-  if(next.version===previous.version)assert.ok(next.build>(previous.build??1),'同一版本的构建号必须递增');
+  if(next.version===previous.version&&previous.build!=null)assert.ok(next.build>previous.build,'同一版本的构建号必须递增');
 }
 
 export async function publishedAsset(stable,name) {

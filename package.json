@@ -2,9 +2,9 @@
   "name": "hxz-third",
   "version": "0.10.1",
   "androidBuild": {
-    "version": "0.10.0",
-    "number": 2,
-    "versionCode": 100101
+    "version": "0.10.1",
+    "number": 1,
+    "versionCode": 100102
   },
   "private": true,
   "type": "module",

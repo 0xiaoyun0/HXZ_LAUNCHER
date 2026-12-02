@@ -40,7 +40,7 @@
 
 0.10.0 构建 2 起，社区在前台每六小时检查一次签名清单。「我的 → 应用更新」可以立即检查，也可以关闭非计费网络自动下载。Android 下载完成后，应用核对文件大小、SHA-256、包名、显示版本、安装序号、ABI 和原安装证书，再打开系统安装界面。初版 0.10.0 和曾以 0.10.1 发布的安装包需要先从正式发布页手动覆盖安装一次。
 
-根目录 `package.json` 的 `androidBuild.version` 指定安卓产品版本。只发手机更新时，增加 `androidBuild.number`，并使用高于所有已发布 APK 的 `androidBuild.versionCode`。桌面版本由独立的顶层 `version` 管理。手机的系统设置显示为 `0.10.0+2`，应用内显示为「0.10.0 · 构建 2」。两个安卓架构共用同一组版本信息。
+根目录 `package.json` 的 `androidBuild.version` 指定安卓产品版本。同一产品版本续发时递增 `androidBuild.number`，每次发布都使用高于所有已发布 APK 的 `androidBuild.versionCode`。桌面版本由独立的顶层 `version` 管理。手机的系统设置显示为 `0.10.1+1`，应用内显示为「0.10.1 · 构建 1」。两个安卓架构共用同一组版本信息。
 
 只发安卓时，用正式密钥构建并验证两种 APK，提交源码后运行 `node scripts/prepare-android-draft.mjs`。附件目录为 `release/<版本>-build.<构建号>/github-android`，Git 标签为 `v<版本>-build.<构建号>`。脚本签发 `android-build-latest.json`，与上次上线的安装序号比较，并沿用 Windows、社区服务、旧安卓和游戏运行时的签名清单。全平台发布使用 `scripts/prepare-windows-draft.mjs --android`。核对草稿中所有附件的摘要后，再设为 GitHub 最新正式版。
 
