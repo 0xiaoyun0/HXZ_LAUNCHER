@@ -463,6 +463,10 @@ export async function verifyDesktopLayout(page,native,directory){
       await dialog.waitFor({state:'hidden',timeout:3000}).catch(()=>record.issues.push('Esc 无法关闭弹窗'));
       overlays.push(record);if(record.issues.length)failures.push(record);
     }
+    await Promise.all([
+      fs.writeFile(path.join(output,'results.json'),JSON.stringify(observations,null,2)),
+      fs.writeFile(path.join(output,'dialogs.json'),JSON.stringify(overlays,null,2))
+    ]);
     if(width<=54*font){
       await visit(page,'/settings');
       const categories=page.getByRole('navigation',{name:'设置分类',exact:true});
@@ -481,8 +485,6 @@ export async function verifyDesktopLayout(page,native,directory){
     await search.fill('');await tasks.getByRole('button',{name:'收起任务'}).click();
     console.log('原生布局已检查',width+'×'+height,'字号',font,'累计问题',failures.length);
   }
-  await fs.writeFile(path.join(output,'results.json'),JSON.stringify(observations,null,2));
-  await fs.writeFile(path.join(output,'dialogs.json'),JSON.stringify(overlays,null,2));
   assert.equal(failures.length,0,JSON.stringify(failures.map(({route,control,width,font,issues})=>({route,control,width,font,issues}))));
   await checkWallpaperContrast(page,native,output);
   await checkDesktopMotion(page,native);
