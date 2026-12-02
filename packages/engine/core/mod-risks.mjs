@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {Readable} from 'node:stream';
 import yauzl from 'yauzl';
-import {hash,inside,json,noLinks,parallel,writeJSON} from './io.mjs';
+import {inside,json,noLinks,parallel,writeJSON} from './io.mjs';
 import {instanceTarget} from './mod-plan.mjs';
 import {loaderVersion} from './room-instance.mjs';
 import {fabricManifest,neoForgeManifest,matchesModVersion} from './mod-compat-manifest.mjs';
@@ -12,7 +12,8 @@ import {hasPinnedModSource} from './mod-source-evidence.mjs';
 import {modRiskRules} from './mod-risk-rules.mjs';
 
 const toml = 'META-INF/neoforge.mods.toml', jarjar = 'META-INF/jarjar/metadata.json';
-const inventoryVersion = 2;
+const inventoryVersion = 3;
+const indexLimit=16*1024*1024;
 const nestedLimit=32*1024*1024;
 const digest = text => createHash('sha256').update(text).digest('hex');
 const cachePath = (data,dir,kind) => data && path.join(data,'cache','mod-risks',digest(dir)+'.'+kind+'.json');
@@ -100,11 +101,45 @@ async function archiveDeclarations(zip,loader,libraries,budget,depth=0){
   }
   return record;
 }
-async function inspectJar(file,size,libraries,loader){
+async function rangeDigest(handle,start,end){
+  const sum=createHash('sha256'),block=Buffer.allocUnsafe(Math.min(65536,end-start));
+  for(let pos=start;pos<end;){
+    const {bytesRead}=await handle.read(block,0,Math.min(block.length,end-pos),pos);
+    if(!bytesRead)throw Error('模组文件已改变');
+    sum.update(block.subarray(0,bytesRead));pos+=bytesRead;
+  }
+  return sum.digest('hex');
+}
+
+async function inspectJar(file,size,libraries,loader,review){
   const handle=await fs.open(file,'r');
   try{
-    const zip=await yauzl.fromRandomAccessReaderPromise(new MetadataReader(handle,size),size,{autoClose:false});
-    try{return await archiveDeclarations(zip,loader,libraries,{remaining:64*1024*1024,count:0});}
+    const reader=new MetadataReader(handle,size);
+    const zip=await yauzl.fromRandomAccessReaderPromise(reader,size,{autoClose:false});
+    try{
+      const declarations=()=>archiveDeclarations(zip,loader,libraries,{remaining:64*1024*1024,count:0});
+      if(!review)return await declarations();
+      // Before the first lazy entry, yauzl's cursor is the start of the complete
+      // central directory, including ZIP64 archives. Its records include each
+      // entry's name, lengths and decoded CRC, including the nested JAR itself.
+      const start=zip.readEntryCursor;
+      let stamp=null;
+      if(Number.isSafeInteger(start)&&start>=0&&start<size&&size-start<=indexLimit){
+        stamp=start>=reader.start&&reader.start+reader.page.length>=size
+          ?digest(reader.page.subarray(start-reader.start,size-reader.start)):await rangeDigest(handle,start,size);
+      }
+      let row=review.previous;
+      if(!stamp||row?.stamp!==stamp){
+        const parsed=await declarations();
+        row={...parsed,stamp:stamp||digest(JSON.stringify(parsed))};
+      }
+      if(row.mods.some(hasPinnedModSource)||review.related.some(s=>row.mods.some(m=>m.id===s.id&&m.version===s.version))){
+        // An exact upstream commit link requires verification of every byte.
+        const sha256=await rangeDigest(handle,0,size);
+        if(sha256!==row.sha256)row={...row,sha256};
+      }
+      return row;
+    }
     finally{zip.close();}
   }finally{await handle.close();}
 }
@@ -152,16 +187,11 @@ async function inventory(base,rules,data,loader){
   await parallel(files,async entry=>{
     const file=path.join(dir,entry.name),stat=await fs.lstat(file);
     if(!stat.isFile())return;
-    const stamp=[stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
-    let row=old?.key===key && old.files?.[entry.name];
-    if(!row||row.stamp!==stamp){
-      changed=true;
-      try{row={stamp,...await inspectJar(file,stat.size,libraries,loader)};}
-      catch{row={stamp,mods:[],nestedMods:[],bundled:[],uncertain:true,unreadable:true};}
-    }
-    if(!row.sha256&&(row.mods.some(hasPinnedModSource)||related.some(s=>row.mods.some(m=>m.id===s.id&&m.version===s.version)))){
-      row.sha256=await hash(file,'sha256');changed=true;
-    }
+    const previous=old?.key===key?old.files?.[entry.name]:null;
+    let row;
+    try{row=await inspectJar(file,stat.size,libraries,loader,{previous,related});}
+    catch{row={mods:[],nestedMods:[],bundled:[],uncertain:true,unreadable:true};}
+    if(row!==previous)changed=true;
     next[entry.name]=row;rows.push({...row,file:'mods/'+entry.name});
   },6);
   if(cache&&changed&&!rows.some(row=>row.uncertain))await writeJSON(cache,{key,files:next}).catch(()=>{});
