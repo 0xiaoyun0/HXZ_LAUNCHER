@@ -13,6 +13,7 @@ import {modVersions,searchMods} from '../packages/engine/core/catalog.mjs';
 const dependencies=new Set(['missing-dependency','dependency-version']);
 const conflicts=new Set(['duplicate-mod','incompatible','declared-conflict']);
 const publicId=value=>typeof value==='string'&&/^[\w-]{1,100}$/.test(value);
+const catalogId=value=>typeof value==='string'&&/^[A-Za-z0-9]{1,32}$/.test(value);
 const stamp=s=>[s.size,s.ctimeMs,s.mtimeMs,s.ino].join(':');
 function whileRequested(promise,signal){
   signal.throwIfAborted();
@@ -96,7 +97,8 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
         :risk.matched.some(known=>known.id===m.id));
       if(!implicated.length||!item.stat.isFile())continue;
       const detail=implicated.map(m=>m.id+' '+m.version).join('、')+(replacing?' · 停用后重新检查并安装所需版本':'');
-      const token=issue(c,risk,{kind:'disable',key,stamp:stamp(item.stat)});
+      const digest=await hash(item.file,'sha512');signal.throwIfAborted();
+      const token=issue(c,risk,{kind:'disable',key,digest,stamp:stamp(item.stat)});
       options.push({kind:'disable',token,title:'停用 '+item.name,detail,filename:item.name});
     }
     return options;
@@ -105,8 +107,10 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
     const {minecraft,loader}=c.target;
     const result=await whileRequested(search(risk.dependencyId,0,minecraft,loader),signal);
     signal.throwIfAborted();
-    const hits=(result?.hits||[]).filter(hit=>publicId(hit.project_id)&&hit.project_type==='mod'&&hit.client_side!=='unsupported'&&
-      typeof hit.title==='string'&&(!hit.versions||hit.versions.includes(minecraft))).slice(0,5);
+    const normalize=value=>String(value||'').toLowerCase().replace(/[-_\s]/g,'');
+    const named=hit=>[hit.slug,hit.title].some(value=>normalize(value)===normalize(risk.dependencyId));
+    const hits=(result?.hits||[]).filter(hit=>catalogId(hit.project_id)&&hit.project_type==='mod'&&hit.client_side!=='unsupported'&&
+      typeof hit.title==='string'&&(!hit.versions||hit.versions.includes(minecraft))).sort((a,b)=>Number(named(b))-Number(named(a))).slice(0,5);
     const groups=new Array(hits.length);let unavailable=0;
     await parallel(hits,async(hit,index)=>{
       signal.throwIfAborted();
@@ -117,7 +121,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
       signal.throwIfAborted();
       const available=[];
       for(const release of releases){
-        if(release.project_id!==hit.project_id||!publicId(release.id)||typeof release.version_number!=='string'||
+        if(release.project_id!==hit.project_id||!catalogId(release.id)||typeof release.version_number!=='string'||
           (release.status&&release.status!=='listed')||!release.game_versions?.includes(minecraft)||!release.loaders?.includes(loader))continue;
         const file=indexFile(release);
         if(!file)continue;
@@ -181,7 +185,7 @@ export function createDependencyRepair({data,snapshot,lock,install,search=search
         const item=await resolveEntry(c.paths,saved.key);
         if(stamp(item.stat)!==saved.stamp)throw Error('所选文件已改变，请重新选择');
         const [digest,active]=await Promise.all([hash(item.file,'sha512'),activeState(c.paths.active,item.name)]);
-        if(stamp((await resolveEntry(c.paths,saved.key)).stat)!==saved.stamp)throw Error('所选文件已改变，请重新选择');
+        if(digest!==saved.digest||stamp((await resolveEntry(c.paths,saved.key)).stat)!==saved.stamp)throw Error('所选文件已改变，请重新选择');
         signal.throwIfAborted();
         await toggleInstanceFile(c.settings,id,'mods',saved.key);tickets.delete(token);
         const undoToken=issue(c,null,{kind:'undo',key:'disabled/'+item.name,digest,active},30*60_000);
