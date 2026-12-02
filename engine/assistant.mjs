@@ -91,14 +91,19 @@ export function launcherAssistant({home,seal,open,crash,instance,request=fetch,n
     preview: async input=>{
       const generation=epoch, settings=await config();
       if (epoch!==generation) throw Error('AI 配置已更改，请重新预览');
-      const facts=await assistantFacts(input,{crash,instance});
+      let localTarget;
+      const facts=await assistantFacts(input,{crash,instance:async id=>{
+        const checked=await instance(id);
+        if (checked.instance===id) localTarget={id,name:checked.name || id};
+        return checked;
+      }});
       const text=(settings.key ? facts.replaceAll(settings.key,'[凭据已隐藏]') : facts).slice(0,9500);
       if (epoch!==generation) throw Error('AI 配置已更改，请重新预览');
       for (const [id,item] of previews) if (item.expires<=now()) previews.delete(id);
       if (previews.size>=12) previews.delete(previews.keys().next().value);
       const ticket=randomUUID();
       previews.set(ticket,{text,endpoint:settings.endpoint,model:settings.model,expires:now()+5*60*1000});
-      return {ticket,text,endpoint:settings.endpoint,model:settings.model};
+      return {ticket,text,endpoint:settings.endpoint,model:settings.model,...(localTarget&&{localTarget})};
     },
     ask: async ({ticket})=>{
       const generation=epoch, settings=await config(), entry=previews.get(ticket);

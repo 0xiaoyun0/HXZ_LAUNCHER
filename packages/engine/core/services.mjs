@@ -2333,6 +2333,16 @@ export async function createServices({
   };
   let exclusive = false;
   return {
+    async withModRepair(id,operation){
+      if(exclusive||task)throw Error('请等待正在进行的实例操作完成');
+      exclusive=true;
+      try{
+        await settingsQueue.catch(()=>{});
+        if(!settings.gameRoot||settings.instanceSettings[id]?.isolated===false)throw Error('请在实例管理中处理共享模组目录');
+        if(sessions.hasInstance(id,settings.gameRoot))throw Error('请先关闭这个实例的游戏');
+        return await operation();
+      }finally{exclusive=false;}
+    },
     importPreferences(patch,original,previousGame=null,playtime=null) {
       if(exclusive||task||sessions.size)throw Error("请先结束正在运行的游戏或任务");
       return withSettings(async()=>{const result=await actions["settings.save"](patch,original,previousGame);if(playtime&&Object.keys(playtime.days).length)await personalPlaytime.importHistory(playtime);return result;});

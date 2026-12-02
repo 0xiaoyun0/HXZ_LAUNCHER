@@ -13,3 +13,18 @@
 .assistant-destination strong{overflow-wrap:anywhere}
 .assistant-document{margin:0;padding:.9rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius,.6rem)}
 .assistant-guide .choice-group{max-inline-size:100%;flex-wrap:wrap}
+.assistant-repair,.assistant-repair-result,.assistant-repair-confirm{display:grid;min-inline-size:0;gap:.7rem;justify-items:start}
+.assistant-repair{padding:var(--card-inset,1.25rem);border:1px solid var(--line);border-radius:var(--card-radius,.6rem);overflow-wrap:anywhere}
+.assistant-repair-head,.assistant-repair-undo{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:.5rem 1rem;inline-size:100%}
+.assistant-repair-head>div,.assistant-repair code{min-inline-size:0;overflow-wrap:anywhere}
+.assistant-repair-head p,.assistant-repair-options label span span,.assistant-repair-confirm>span{color:var(--muted)}
+.assistant-repair-result,.assistant-repair-options{box-sizing:border-box;inline-size:100%}
+.assistant-repair-result{padding-block-start:.8rem;border-block-start:1px solid var(--line)}
+.assistant-repair ul{margin:0;padding-inline-start:1.4rem}
+.assistant-repair-options{display:grid;gap:.45rem;min-inline-size:0;margin:0;padding:.5rem 0 0;border:0}
+.assistant-repair-options legend{padding:0;font-weight:650}
+.assistant-repair-options label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.65rem;padding:.7rem;border:1px solid var(--line);border-radius:.55rem;cursor:pointer}
+.assistant-repair-options input{width:1.1em;height:1.1em;margin:.2em 0 0;accent-color:var(--accent)}
+.assistant-repair-options label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.assistant-repair-options label>span{display:grid;gap:.2rem;min-width:0}
+.assistant-repair .assistant-actions{min-inline-size:0}

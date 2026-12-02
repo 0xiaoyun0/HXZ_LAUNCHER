@@ -135,6 +135,15 @@ test('key rotation invalidates a preview still decrypting the old configuration'
   await assert.rejects(stale,/重新预览/);
 });
 
+test('a repair target is local UI data and does not enter the reviewed provider message',async t=>{
+  const id='personal-instance-114',name='玩家自定义昵称';
+  const {api}=await fixture(t,{instance:async()=>({instance:id,name,checks:[],risks:[]})});
+  const preview=await api.preview({mode:'instance',id});
+  assert.deepEqual(preview.localTarget,{id,name});
+  assert.ok(!preview.text.includes(id)&&!preview.text.includes(name));
+  assert.equal((await api.preview(guide)).localTarget,undefined);
+});
+
 test('a provider echoing the key at the output limit cannot expose its prefix',async t=>{
   const {api}=await fixture(t,{request:async()=>Response.json({choices:[{message:{content:'x'.repeat(23992)+baseline.key}}]})});
   await api.save(baseline);

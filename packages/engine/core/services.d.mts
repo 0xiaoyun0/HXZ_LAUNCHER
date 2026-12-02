@@ -12,6 +12,7 @@ export function createServices(options: {
   openSkin: (account: string) => void;
 }): Promise<{
   invoke(action: string, input?: unknown): Promise<unknown>;
+  withModRepair<T>(id: string, operation: () => Promise<T>): Promise<T>;
   dispose(): void;
   isBusy(): boolean;
 }>;

@@ -121,9 +121,9 @@ export async function searchMods(
     facets.push(["categories:" + String(loader).slice(0, 30)]);
   return searchContent(query,facets,offset);
 }
-export async function modVersions(id) {
+export async function modVersions(id,{signal}={}) {
   if (!/^[\w-]{1,100}$/.test(id)) throw Error("无效模组项目");
-  return remoteJSON("https://api.modrinth.com/v2/project/" + id + "/version");
+  return remoteJSON("https://api.modrinth.com/v2/project/" + id + "/version",{signal});
 }
 
 export async function modVersion(id) {

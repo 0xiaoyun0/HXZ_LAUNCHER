@@ -15,7 +15,7 @@ export function Preflight(){
  useEffect(()=>{void run();return()=>{generation.current++;};},[run]);
  const labels:Record<string,string>={memory:'内存设置',directory:'选择目录',java:'Java 设置',account:role?.authenticated?'管理角色':'登录账号',library:'查看实例',install:'查看安装选项'};
  const act=(key:string)=>perform(async()=>{if(key==='directory'){if(await chooseRoot())await run();}else if(key==='account'){if(role?.authenticated)navigate('/account');else ui.dialog='account';}else if(key==='java'||key==='memory')navigate('/settings?tab=game');else navigate('/library?q='+encodeURIComponent(id||''));});
- return <section className="launch-page"><Link className="quiet-link" to="/">〈 返回首页</Link><header className="launch-title"><div><h1>启动前检查</h1><p>{result?.name||id||'先在游戏库选择实例'}</p></div><div className="assistant-actions"><button className="small-action" onClick={run} disabled={busy||!id}><RefreshCw size={15}/>重新检查</button>{id&&<AssistantEntry key={id} mode="instance" id={id} disabled={busy}/>}</div></header>
+ return <section className="launch-page"><Link className="quiet-link" to="/">〈 返回首页</Link><header className="launch-title"><div><h1>启动前检查</h1><p>{result?.name||id||'先在游戏库选择实例'}</p></div><div className="assistant-actions"><button className="small-action" onClick={run} disabled={busy||!id}><RefreshCw size={15}/>重新检查</button>{id&&<AssistantEntry key={id} mode="instance" id={id} disabled={busy} onRepair={run}/>}</div></header>
  {busy&&<p className="micro-wait" role="status"><LatticeGlyph/>正在读取本机文件并匹配 Java…</p>}{error&&<p className="inline-error" role="alert">{error}</p>}
  {result&&<div className="check-list">{result.checks.map((c:Row)=>{const Icon=symbols[c.status];
    if(c.action==='mod-risk'){

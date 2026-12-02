@@ -6,7 +6,7 @@ import yauzl from 'yauzl';
 import {hash,inside,json,noLinks,parallel,writeJSON} from './io.mjs';
 import {instanceTarget} from './mod-plan.mjs';
 import {loaderVersion} from './room-instance.mjs';
-import {fabricManifest,neoForgeManifest} from './mod-compat-manifest.mjs';
+import {fabricManifest,neoForgeManifest,matchesModVersion} from './mod-compat-manifest.mjs';
 import {declaredModRisks,dependencyOverrides} from './mod-compatibility.mjs';
 import {hasPinnedModSource} from './mod-source-evidence.mjs';
 import {modRiskRules} from './mod-risk-rules.mjs';
@@ -107,6 +107,12 @@ async function inspectJar(file,size,libraries,loader){
     try{return await archiveDeclarations(zip,loader,libraries,{remaining:64*1024*1024,count:0});}
     finally{zip.close();}
   }finally{await handle.close();}
+}
+export async function readInstalledModJar(file,loader){
+  await noLinks(file);
+  const stat=await fs.lstat(file);
+  if(!stat.isFile()||!['neoforge','fabric'].includes(loader))throw Error('不能核验此加载器的模组文件');
+  return inspectJar(file,stat.size,[],loader);
 }
 
 async function configured(base,mod){
@@ -212,4 +218,22 @@ export async function confirmModRisks(data,instance,risks,ask,{incomplete=false}
   const accepted=[...next].sort().join('.');
   if(accepted!==previous?.accepted&&(accepted||previous))await writeJSON(file,{accepted}).catch(()=>{});
   return true;
+}
+
+// Compare the same declarations the preflight uses before making a staged JAR visible to Minecraft.
+export async function validateModAddition({base,target,risk,staged,filename,data}) {
+  const addition=await readInstalledModJar(staged,target.loader);
+  const provides=addition.mods.filter(mod=>mod.id===risk.dependencyId || mod.aliases.includes(risk.dependencyId));
+  if (addition.uncertain || provides.length!==1 || matchesModVersion(target.loader,provides[0].version,risk.requirement)!==true)
+    throw Error('下载文件未能证明它提供所需的模组 ID 和版本。请在实例管理中核对。');
+  const rules=modRiskRules.filter(r=>r.platform.minecraft===target.minecraft && r.platform.loader===target.loader && r.platform.loaderVersion===target.loaderVersion);
+  const rows=await inventory(base,rules,data,target.loader), overrides=await dependencyOverrides(base,target.loader);
+  if (!overrides || rows.some(row=>row.uncertain) || rows.some(row=>[...row.mods,...row.nestedMods].some(m=>m.id==='connector')))
+    throw Error('此实例的依赖声明无法完整核对，请在实例管理中处理');
+  const before=declaredModRisks(rows,target,overrides);
+  if (!before.some(r=>r.id===risk.id)) throw Error('原依赖问题已改变，请重新检查');
+  const after=declaredModRisks([...rows,{...addition,file:'mods/'+filename}],target,overrides);
+  if (after.some(r=>r.id===risk.id)) throw Error('此文件无法解决已选的依赖问题，请检查其他版本');
+  const known=new Set(before.map(r=>r.id));
+  if (after.some(r=>!known.has(r.id))) throw Error('此版本会引入另一项依赖或冲突，请在实例管理中处理');
 }

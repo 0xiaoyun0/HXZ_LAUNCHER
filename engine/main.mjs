@@ -16,6 +16,8 @@ import {cardPlugins} from './plugins.mjs';
 import {communityExtension} from './community-extension.mjs';
 import {preflight} from './preflight.mjs';
 import {launcherAssistant} from './assistant.mjs';
+import {createDependencyRepair} from './dependency-repair.mjs';
+import {installVerifiedDependency} from './verified-mod-download.mjs';
 import {createPeerTransport} from './rtc.mjs';
 import pkg from '../package.json';
 
@@ -45,7 +47,11 @@ const cards=cardPlugins({home,choose,emit,safeMode:process.env.HXZ3_SAFE_MODE===
 const checkInstance=async id=>preflight(await (await engine).invoke('state',{localOnly:true}),id,{data:home,roots:[path.join(home,'runtimes'),path.join(resources,'runtime')]});
 const assistant=launcherAssistant({home,seal:bytes=>vault('vault.seal',bytes),open:bytes=>vault('vault.open',bytes),
   crash:async()=>(await engine).invoke('diagnostics.current'),instance:checkInstance});
+const repairs=createDependencyRepair({data:home,snapshot:async()=>(await engine).invoke('state',{localOnly:true}),
+  lock:async(id,fn)=>(await engine).withModRepair(id,fn),install:installVerifiedDependency});
 const local={
+  'instance.mod-repair.inspect':repairs.inspect,'instance.mod-repair.candidates':repairs.candidates,
+  'instance.mod-repair.apply':repairs.apply,'instance.mod-repair.undo':repairs.undo,'instance.mod-repair.cancel':repairs.cancel,
   'assistant.status':assistant.status, 'assistant.save':assistant.save, 'assistant.forget':assistant.forget,
   'assistant.preview':assistant.preview, 'assistant.ask':assistant.ask, 'assistant.cancel':assistant.cancel,
   'profile.cards':()=>legacyCardPackage(previousAppData),
