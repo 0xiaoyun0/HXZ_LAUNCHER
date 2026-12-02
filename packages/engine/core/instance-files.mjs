@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {inside,noLinks,exists} from './io.mjs';
+import {inside,noLinks,exists,parallel} from './io.mjs';
 import {modDirectory} from './instances.mjs';
 
 export const INSTANCE_FILE_TYPES=Object.freeze({
@@ -12,6 +12,7 @@ export const INSTANCE_FILE_TYPES=Object.freeze({
 function typeOf(kind){const type=Object.hasOwn(INSTANCE_FILE_TYPES,kind)?INSTANCE_FILE_TYPES[kind]:null;if(!type)throw Error('不支持的实例文件类型');return type;}
 function filename(name){if(typeof name!=='string'||!name||name.length>240||/[\\/:\x00-\x1f]/.test(name)||/[. ]$/.test(name)||name==='.'||name==='..')throw Error('无效文件名');return name;}
 function supported(name,type){return type.extensions.some(ext=>name.toLowerCase().endsWith('.'+ext));}
+const fileOrder=new Intl.Collator('zh-CN',{numeric:true});
 export async function instanceFilePaths(settings,id,kind){
  const type=typeOf(kind),base=path.dirname(await modDirectory(settings,id));
  const active=path.join(base,type.directory),disabled=path.join(base,'.hxz-disabled',type.directory);
@@ -37,16 +38,22 @@ export async function listInstanceFiles(settings,id,kind){
  for(const [state,dir]of [['active',paths.active],['disabled',paths.disabled]]){
   const entries=await fs.readdir(dir,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return[];throw e;});
   if(entries.length>10000)throw Error('文件数量过多，请在文件夹中整理后重试');
-  for(const entry of entries){
-   if(entry.name.startsWith('.')||entry.isSymbolicLink())continue;
+  // Preserve directory order for collation ties regardless of when each stat completes.
+  const batch=new Array(entries.length);
+  await parallel(entries,async(entry,index)=>{
+   if(entry.name.startsWith('.')||entry.isSymbolicLink())return;
    const legacy=state==='active'&&entry.isFile()&&entry.name.toLowerCase().endsWith('.disabled');
    const name=legacy?entry.name.slice(0,-9):entry.name;
-   if(entry.isDirectory()? !['resources','shaders'].includes(kind):!entry.isFile()||!supported(name,paths.type))continue;
+   if(entry.isDirectory()? !['resources','shaders'].includes(kind):!entry.isFile()||!supported(name,paths.type))return;
    const key=(legacy?'legacy':state)+'/'+entry.name;
-   try{const value=await resolveEntry(paths,key);items.push({key,name,enabled:value.enabled,folder:entry.isDirectory(),size:entry.isFile()?value.stat.size:0});}catch(e){if(e.code==='ENOENT')continue;throw e;}
-  }
+   try{
+    const value=await resolveEntry(paths,key);
+    batch[index]={key,name,enabled:value.enabled,folder:value.stat.isDirectory(),size:value.stat.isFile()?value.stat.size:0};
+   }catch(e){if(e.code!=='ENOENT')throw e;}
+  },8);
+  for(const item of batch)if(item)items.push(item);
  }
- items.sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true})||Number(b.enabled)-Number(a.enabled));
+ items.sort((a,b)=>fileOrder.compare(a.name,b.name)||Number(b.enabled)-Number(a.enabled));
  return{items,directory:paths.active,shared:paths.shared};
 }
 export async function toggleInstanceFile(settings,id,kind,key){

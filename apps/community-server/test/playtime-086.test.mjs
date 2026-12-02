@@ -60,3 +60,22 @@ test('ranking uses uncapped time, stable ties and wallet identity; unknown ident
  assert.equal(board.items.length,2);assert.deepEqual(board.items.map(v=>[v.uid,v.reward]),[[A.uid,'0'],[B.uid,'0']]);assert.equal(board.self.name,'alice');
  assert.equal(f.points.wallet(A).balance,'5');assert.equal(f.points.wallet(B).balance,'5');assert.equal(f.db.prepare('SELECT COUNT(*) n FROM points_wallet').get().n,2);
 });
+test('historical UUID aliases resolve consistently and a newly registered player receives pending credit once',t=>{
+ const f=setup(t),alias={uid:'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA',name:'original'},later={uid:'f'.repeat(32),name:'late'};
+ const register=f.db.prepare('INSERT INTO members VALUES(?,?,?)');
+ register.run(alias.uid,alias.name,f.time);
+ const account=f.db.prepare('INSERT INTO playtime_accounts(uid,milliseconds) VALUES(?,?)');
+ const week=weekOf(f.time);
+ for(const uid of [A.uid,later.uid]){
+  account.run(uid,DAY);
+  f.db.prepare('INSERT INTO playtime_days VALUES(?,?,?,?)').run(uid,week,week,DAY);
+ }
+ f.service.settle();
+ assert.deepEqual(f.service.leaderboard(A,week).items.map(({uid,name})=>[uid,name]),[[alias.uid,alias.name]]);
+ assert.deepEqual(f.db.prepare('SELECT uid FROM playtime_awards').all().map(row=>row.uid),[alias.uid]);
+ register.run(later.uid,later.name,f.time);
+ f.restart();f.service.settle();
+ assert.equal(f.points.wallet(later).balance,'5');
+ assert.equal(f.points.wallet(alias).balance,'5');
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM playtime_awards').get().n,2);
+});

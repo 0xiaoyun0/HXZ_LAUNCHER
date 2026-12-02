@@ -10,6 +10,10 @@ export const PLAYTIME_VERIFICATION='仅可信游戏服核验的在线时长参�
 const canonical=uid=>String(uid).replaceAll('-','').toLowerCase();
 const dayOf=time=>Math.floor((time+SHIFT)/DAY)*DAY-SHIFT;
 const dateOf=time=>new Date(time+SHIFT).toISOString().slice(0,10);
+const rewardDue=`milliseconds >= (awarded+1)*${DAY}`;
+// Both the game bridge and community identity provider supply ASCII IDs.
+// Historical spellings may include hyphens or capital letters.
+const memberKey="lower(replace(uid,'-',''))";
 
 export function createPlaytime({db,auth,admin,body,send,limit=()=>{},points,inbox,now=()=>Date.now()}){
  db.exec(`
@@ -22,6 +26,8 @@ export function createPlaytime({db,auth,admin,body,send,limit=()=>{},points,inbo
   CREATE TABLE IF NOT EXISTS playtime_settlements(week INTEGER PRIMARY KEY,created INTEGER NOT NULL,rules TEXT NOT NULL,board TEXT NOT NULL,total INTEGER NOT NULL,points TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS playtime_reward_config(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL,updated INTEGER NOT NULL,actor TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS playtime_accounts(uid TEXT PRIMARY KEY,milliseconds INTEGER NOT NULL DEFAULT 0 CHECK(milliseconds>=0),awarded INTEGER NOT NULL DEFAULT 0 CHECK(awarded>=0));
+  CREATE INDEX IF NOT EXISTS playtime_due_accounts ON playtime_accounts(uid) WHERE ${rewardDue};
+  CREATE INDEX IF NOT EXISTS playtime_member_identity ON members(${memberKey},uid);
   CREATE TABLE IF NOT EXISTS playtime_awards(id TEXT PRIMARY KEY,uid TEXT NOT NULL,name TEXT NOT NULL,first_interval INTEGER NOT NULL,last_interval INTEGER NOT NULL,points TEXT NOT NULL,created INTEGER NOT NULL);
  `);
  // A service restart cannot attest what happened during its downtime.
@@ -40,6 +46,9 @@ export function createPlaytime({db,auth,admin,body,send,limit=()=>{},points,inbo
  });
  const ruleFor=()=>({...DEFAULTS,enabled:!!db.prepare('SELECT enabled FROM playtime_reward_config WHERE id=1').get().enabled});
  const settled=week=>db.prepare('SELECT * FROM playtime_settlements WHERE week=?').get(week);
+ const memberByGameId=db.prepare(`SELECT uid,name FROM members WHERE ${memberKey}=? ORDER BY uid LIMIT 1`);
+ const dueAccounts=db.prepare(`SELECT uid,milliseconds,awarded FROM playtime_accounts WHERE ${rewardDue}`);
+ const weekTotals=db.prepare('SELECT uid,SUM(milliseconds) AS milliseconds FROM playtime_days WHERE week=? GROUP BY uid');
  function validate(input){
   if(typeof input?.enabled!=='boolean')fail('请选择是否开启游玩时长奖励');
   if((input.intervalSeconds!==undefined&&input.intervalSeconds!==86400)||(input.pointsPerInterval!==undefined&&String(input.pointsPerInterval)!=='5')||(input.scheme!==undefined&&input.scheme!==DEFAULTS.scheme))fail('奖励比例固定为每累计24小时5积分');
@@ -81,23 +90,23 @@ export function createPlaytime({db,auth,admin,body,send,limit=()=>{},points,inbo
  function board(week){
   // Community membership supplies the reward identity; a game's display name can
   // never redirect a wallet credit. UUID spellings are normalized for matching.
-  const members=db.prepare('SELECT uid,name FROM members ORDER BY uid').all(),identities=new Map();
-  for(const member of members)if(!identities.has(canonical(member.uid)))identities.set(canonical(member.uid),member);
-  const totals=new Map();
-  for(const row of db.prepare('SELECT uid,milliseconds FROM playtime_days WHERE week=?').all(week))totals.set(row.uid,(totals.get(row.uid)||0)+row.milliseconds);
-  const items=[...totals].filter(([uid])=>identities.has(uid)).map(([uid,milliseconds])=>({...identities.get(uid),milliseconds})).sort((a,b)=>b.milliseconds-a.milliseconds||(a.uid<b.uid?-1:a.uid>b.uid?1:0));
+  const items=[];
+  for(const {uid,milliseconds} of weekTotals.all(week)){
+   const member=memberByGameId.get(uid);
+   if(member)items.push({...member,milliseconds});
+  }
+  items.sort((a,b)=>b.milliseconds-a.milliseconds||(a.uid<b.uid?-1:a.uid>b.uid?1:0));
   return items.map((p,i)=>({...p,seconds:Math.floor(p.milliseconds/1000),rank:i+1,eligible:true,reward:'0',rewardScheme:DEFAULTS.scheme}));
  }
  function settle(){
   if(!ruleFor().enabled)return;
   const stamp=now(),clock=db.prepare('SELECT clock FROM playtime_meta WHERE id=1').get().clock;
   if(stamp<clock)return;
-  const identities=new Map();for(const member of db.prepare('SELECT uid,name FROM members ORDER BY uid').all())if(!identities.has(canonical(member.uid)))identities.set(canonical(member.uid),member);
   // Batch any pending complete intervals into one accounting entry and message.
   // The account cursor, credit, history and inbox share one SQLite transaction.
   points.transaction(()=>{
-   for(const row of db.prepare('SELECT * FROM playtime_accounts WHERE milliseconds >= (awarded+1)*?').all(DAY)){
-    const user=identities.get(row.uid);if(!user)continue;
+   for(const row of dueAccounts.all()){
+    const user=memberByGameId.get(row.uid);if(!user)continue;
     const completed=Math.floor(row.milliseconds/DAY),first=row.awarded+1,amount=BigInt(completed-row.awarded)*5n,id=`playtime:cumulative:${row.uid}:${completed}`;
     points.credit({id,user,amount,created:stamp,week:weekOf(stamp),reason:`累计核验游玩每24小时5积分 · 第${first}–${completed}次`});
     inbox.notify({actor:{uid:'playtime',name:'游玩时长奖励'},recipients:[user.uid],kind:'community',title:'累计游玩时长奖励已到账',body:`已累计完成 ${completed} 个24小时，本次获得 ${amount} 积分。未满24小时的时长继续保留，奖励计入到账当周积分榜。`,target:'/community/playtime',dedupe:id,includeSelf:true});
@@ -127,7 +136,10 @@ export function createPlaytime({db,auth,admin,body,send,limit=()=>{},points,inbo
  function leaderboard(user,week,offset=0,limit=500){
   const old=settled(week),rules=old?JSON.parse(old.rules):ruleFor(),items=old?JSON.parse(old.board):board(week);
   offset=Math.max(0,Math.floor(Number(offset)||0));limit=Math.max(1,Math.min(1000,Math.floor(Number(limit)||500)));
-  const weeks=db.prepare('SELECT DISTINCT week FROM playtime_days UNION SELECT week FROM playtime_settlements ORDER BY week DESC LIMIT 104').all().map(v=>({...v,label:weekLabel(v.week),settled:!!settled(v.week)}));
+  const weeks=db.prepare(`SELECT weeks.week,s.week IS NOT NULL AS settled
+   FROM (SELECT week FROM playtime_days UNION SELECT week FROM playtime_settlements) weeks
+   LEFT JOIN playtime_settlements s ON s.week=weeks.week
+   ORDER BY weeks.week DESC LIMIT 104`).all().map(v=>({...v,label:weekLabel(v.week),settled:!!v.settled}));
   if(!weeks.some(v=>v.week===weekOf(now())))weeks.unshift({week:weekOf(now()),label:weekLabel(weekOf(now())),settled:false});
   const clean=item=>{if(!item)return null;const {milliseconds,...value}=item;return value;};
   return {week,label:weekLabel(week),timezone:'Asia/Shanghai',items:items.slice(offset,offset+limit).map(clean),self:clean(items.find(v=>canonical(v.uid)===canonical(user.uid))),total:items.length,offset,limit,hasMore:offset+limit<items.length,settled:!!old,settledAt:old?.created||null,rules,weeks,rewardScheme:old?'legacy-weekly':DEFAULTS.scheme,rewardSummary:rewardSummary(user),verification:PLAYTIME_VERIFICATION};

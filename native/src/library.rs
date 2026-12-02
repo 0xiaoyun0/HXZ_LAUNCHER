@@ -22,6 +22,32 @@ fn component(id: &str) -> bool {
     !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', ':'])
 }
 
+// A patch can contain the entire library and argument graph. The library view
+// needs only its version labels. A present but empty list still masks its parent.
+fn patch_labels(value: &Value) -> Value {
+    if value.is_null() {
+        return Value::Null;
+    }
+    let patches = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let game = patches
+        .iter()
+        .find(|p| p["id"] == "game")
+        .and_then(|p| p["version"].as_str());
+    let loader = patches
+        .iter()
+        .find(|p| p["id"].as_str().is_some_and(|id| id != "game"))
+        .map(|p| {
+            format!(
+                "{} {}",
+                p["id"].as_str().unwrap_or_default(),
+                p["version"].as_str().unwrap_or_default()
+            )
+            .trim()
+            .to_owned()
+        });
+    json!({"game":game,"loader":loader})
+}
+
 impl Library {
     fn metadata(&mut self, versions: &Path, id: &str) -> Result<Value, String> {
         if !component(id) {
@@ -37,10 +63,11 @@ impl Library {
         if let Some(hit) = self.files.get(id).filter(|entry| entry.stamp == stamp) {
             return hit.value.clone();
         }
-        let value = fs::read(&path).map_err(|e|e.to_string()).and_then(|bytes| {
-            let src: Value = serde_json::from_slice(&bytes).map_err(|e|format!("版本文件 {id}.json 格式错误 ({e})"))?;
+        // A sharing violation during an install should be retried on refresh.
+        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let value = serde_json::from_slice::<Value>(&bytes).map_err(|e|format!("版本文件 {id}.json 格式错误 ({e})")).and_then(|src| {
             if !src.is_object() { return Err("版本说明须为 JSON 对象".into()); }
-            Ok(json!({"id":src["id"],"parent":src["inheritsFrom"],"java":src["javaVersion"]["majorVersion"],"patches":src["patches"],"main":src["mainClass"]}))
+            Ok(json!({"parent":src["inheritsFrom"],"java":src["javaVersion"]["majorVersion"],"patches":patch_labels(&src["patches"]),"main":src["mainClass"]}))
         });
         self.files.insert(
             id.to_owned(),
@@ -68,7 +95,7 @@ impl Library {
                 return Err("游戏版本的继承链存在循环或超过 16 层".into());
             }
             let data = self.metadata(versions, &current)?;
-            for key in ["id", "parent", "java", "patches", "main"] {
+            for key in ["java", "patches", "main"] {
                 if resolved[key].is_null() && !data[key].is_null() {
                     resolved[key] = data[key].clone();
                 }
@@ -78,42 +105,21 @@ impl Library {
                 _ => break,
             }
         }
-        let patches = resolved["patches"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let version = patches
-            .iter()
-            .find(|p| p["id"] == "game")
-            .and_then(|p| p["version"].as_str())
-            .unwrap_or(&current);
+        let version = resolved["patches"]["game"].as_str().unwrap_or(&current);
         let main = resolved["main"].as_str().unwrap_or_default().to_lowercase();
-        let loader = patches
-            .iter()
-            .find(|p| p["id"].as_str().is_some_and(|name| name != "game"))
-            .map(|p| {
-                format!(
-                    "{} {}",
-                    p["id"].as_str().unwrap_or(""),
-                    p["version"].as_str().unwrap_or("")
-                )
-                .trim()
-                .to_string()
-            })
-            .unwrap_or_else(|| {
-                if main.contains("fabric") {
-                    "Fabric"
-                } else if main.contains("quilt") {
-                    "Quilt"
-                } else if main.contains("neoforg") {
-                    "NeoForge"
-                } else if main.contains("bootstrap") || main.contains("forge") {
-                    "Forge / NeoForge"
-                } else {
-                    "原版"
-                }
-                .into()
-            });
+        let loader = resolved["patches"]["loader"].as_str().unwrap_or_else(|| {
+            if main.contains("fabric") {
+                "Fabric"
+            } else if main.contains("quilt") {
+                "Quilt"
+            } else if main.contains("neoforg") {
+                "NeoForge"
+            } else if main.contains("bootstrap") || main.contains("forge") {
+                "Forge / NeoForge"
+            } else {
+                "原版"
+            }
+        });
         Ok(
             json!({"id":id,"name":id,"installed":true,"version":version,"loader":loader,"javaMajor":resolved["java"]}),
         )
@@ -194,6 +200,46 @@ mod tests {
         assert_eq!(
             index.scan(root.to_str().unwrap()).unwrap()[2]["javaMajor"],
             21
+        );
+    }
+    #[test]
+    fn inherited_patch_labels_respect_an_explicit_empty_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        instance(
+            root,
+            "base",
+            r#"{"patches":[{"id":"game","version":"1.21.1"},{"id":"NeoForge","version":"21.1","libraries":["unused"]}],"mainClass":"fabric.launch"}"#,
+        );
+        instance(root, "child", r#"{"inheritsFrom":"base"}"#);
+        instance(root, "override", r#"{"inheritsFrom":"base","patches":[]}"#);
+        let entries = Library::default().scan(root.to_str().unwrap()).unwrap();
+        assert_eq!(entries[1]["version"], "1.21.1");
+        assert_eq!(entries[1]["loader"], "NeoForge 21.1");
+        assert_eq!(entries[2]["version"], "base");
+        assert_eq!(entries[2]["loader"], "Fabric");
+    }
+    #[cfg(windows)]
+    #[test]
+    fn refresh_retries_after_a_temporary_file_lock() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        instance(root, "base", r#"{"id":"base"}"#);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("versions/base/base.json"))
+            .unwrap();
+        let mut index = Library::default();
+        assert_eq!(
+            index.scan(root.to_str().unwrap()).unwrap()[0]["installed"],
+            false
+        );
+        drop(lock);
+        assert_eq!(
+            index.scan(root.to_str().unwrap()).unwrap()[0]["installed"],
+            true
         );
     }
     #[test]
