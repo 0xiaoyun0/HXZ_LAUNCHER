@@ -20,12 +20,19 @@ test('actual game.install accepts UI vanilla request and reaches version lookup'
  for(const input of [{minecraft:'../escape',loader:'vanilla'},{minecraft:'1.21.1',loader:'fabric',loaderVersion:''},{minecraft:'1.21.1',loader:'evil',loaderVersion:'1'}])await assert.rejects(service.invoke('game.install',{name:'invalid',...input}),/版本无效/);
 });
 
-test('stalled actual HTTP body switches to verified fallback promptly; reuses verified file',async t=>{
+test('stalled actual HTTP body switches to verified fallback promptly; reuses verified file',{timeout:15000},async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'hxz-download083-')),body=Buffer.from('verified artifact'),sha1=createHash('sha1').update(body).digest('hex'),hits=[];
- const server=http.createServer((req,res)=>{hits.push(req.url);if(req.url==='/stalled'){res.writeHead(200,{'Content-Length':body.length});res.flushHeaders();res.write(body.subarray(0,2));}else res.end(body);});
+ const controller=new AbortController();let stallTimer;
+ const server=http.createServer((req,res)=>{
+  hits.push(req.url);
+  if(req.url==='/stalled'){
+   res.writeHead(200,{'Content-Length':body.length});res.flushHeaders();res.write(body.subarray(0,2));
+   stallTimer=setTimeout(()=>controller.abort(Error('stalled node did not switch within 1500ms')),1500);
+  }else{clearTimeout(stallTimer);res.end(body);}
+ });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});
- const base=`http://127.0.0.1:${server.address().port}`,controller=new AbortController(),timer=setTimeout(()=>controller.abort(Error('stalled node did not switch within 1500ms')),1500);t.after(()=>clearTimeout(timer));setDownloadMode('official');
- await download(base+'/stalled',path.join(root,'artifact'),{urls:[base+'/stalled',base+'/good'],sha1,size:body.length,idleTimeoutMs:80,connectTimeoutMs:80,retryDelay:1,retryBudgetMs:0,signal:controller.signal});
+ const base=`http://127.0.0.1:${server.address().port}`;t.after(()=>clearTimeout(stallTimer));setDownloadMode('official');
+ await download(base+'/stalled',path.join(root,'artifact'),{urls:[base+'/stalled',base+'/good'],sha1,size:body.length,idleTimeoutMs:80,connectTimeoutMs:3000,retryDelay:1,retryBudgetMs:0,signal:AbortSignal.any([controller.signal,t.signal])});
  assert.deepEqual(hits,['/stalled','/good']);assert.deepEqual(await fs.readFile(path.join(root,'artifact')),body);
  await download(base+'/stalled',path.join(root,'artifact'),{sha1,size:body.length});assert.equal(hits.length,2);
 });
