@@ -17,9 +17,6 @@ const signature=hash.digest('hex');
 const entries=['public/linking','apps/community-server/public/linking','mobile/web/public/linking'];
 const exists=await Promise.all(entries.map(p=>fs.access(path.join(root,p,'index.html')).then(()=>true,()=>false)));
 if(!exists.every(Boolean)||await fs.readFile(cache,'utf8').catch(()=>'')!==signature){
-  if(!await fs.access(path.join(app,'node_modules/vite/bin/vite.js')).then(()=>true,()=>false)){
-    const install=spawnSync(process.platform==='win32'?'npm.cmd':'npm',['ci','--no-audit','--no-fund'],{cwd:app,shell:process.platform==='win32',stdio:'inherit'});if(install.status!==0)throw Error('LINKING 依赖安装失败');
-  }
   const build=spawnSync(process.execPath,['scripts/build-linking.mjs'],{cwd:root,stdio:'inherit'});if(build.status!==0)throw Error('LINKING 构建失败');
   await fs.mkdir(path.dirname(cache),{recursive:true});await fs.writeFile(cache,signature);
 }
