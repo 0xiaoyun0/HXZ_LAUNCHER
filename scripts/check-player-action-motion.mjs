@@ -105,7 +105,15 @@ export async function checkPlayerActionMotion(page,native,capture){
   if(originalSize)await page.setViewportSize(originalSize);
   await capture('windows-task-flow');
   await page.getByRole('button',{name:'收起任务',exact:true}).click();
-  await launch.getByRole('button',{name:'停止游戏'}).waitFor({timeout:90000});
+  const stopGame=launch.getByRole('button',{name:'停止游戏'});
+  try{
+    await stopGame.waitFor({timeout:90000});
+  }catch(error){
+    await page.locator('.launcher-status button').last().click({timeout:1500}).catch(()=>{});
+    const progress=await page.locator('.task-stage-heading,.task-phase-swap,.task-waiting,.task-step-title,.task-drawer .issue-help')
+      .allTextContents();
+    throw new Error('未收到 Java 游戏已启动的信号。'+progress.join('\n'),{cause:error});
+  }
   const phases=await page.evaluate(()=>window.launchMotionStates());assert.ok(phases.includes('preparing'),JSON.stringify(phases));
   await launch.getByRole('button',{name:'停止游戏'}).click();await launch.getByRole('button',{name:'继续游玩'}).waitFor();
   await page.waitForFunction(async()=>!(await window.launcher.invoke('state',{localOnly:true})).value.running);

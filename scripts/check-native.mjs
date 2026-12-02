@@ -18,7 +18,8 @@ const {version}=JSON.parse(await fs.readFile('package.json','utf8'));
 const architecture=process.argv.includes('--ia32')?'ia32':'x64';
 const withAccount=process.argv.includes('--fixture-account');
 const motionOnly=withAccount&&process.argv.includes('--motion-only');
-const layoutOnly=withAccount&&(process.argv.includes('--layout-only')||motionOnly);
+const routesOnly=withAccount&&process.argv.includes('--routes-only');
+const layoutOnly=withAccount&&(process.argv.includes('--layout-only')||motionOnly||routesOnly);
 const drawerOnly=process.argv.includes('--drawer-only'),dragOnly=process.argv.includes('--drag-only');
 const startLite=process.argv.includes('--lite');
 const title='幻想镇 3rd.exe';
@@ -35,9 +36,12 @@ const previousSeconds=Object.values(sampleDays).reduce((a,b)=>a+b,0)/1000;
 await fs.mkdir(artifacts,{recursive:true});
 const searchedInstance='石溪驿站';
 const names=['云杉谷生存','星港 · 机械动力','暮色群岛','方块工坊'];
-for(let n=0;n<325;n++){
+async function writeInstanceFixture(n){
  const id=names[n]??(n===324?searchedInstance:'test-world-'+String(n).padStart(3,'0')),folder=path.join(gameRoot,'versions',id);
  await fs.mkdir(folder,{recursive:true});await fs.writeFile(path.join(folder,id+'.json'),JSON.stringify({id,releaseTime:'2025-01-01',mainClass:'net.minecraft.client.main.Main',javaVersion:{majorVersion:17}}));
+}
+for(let start=0;start<325;start+=16){
+ await Promise.all(Array.from({length:Math.min(16,325-start)},(_,offset)=>writeInstanceFixture(start+offset)));
 }
 {
  const {default:yazl}=await import('yazl'),{createWriteStream}=await import('node:fs'),{pipeline}=await import('node:stream/promises');
@@ -99,22 +103,24 @@ try {
    await page.screenshot({path:path.join(artifacts,name+'.png'),animations:'disabled'});
  };
  const denied=async action=>{const result=await native(action);assert.equal(result.ok,false,action);assert.match(result.error,/登录|未在本应用/);};
- if(!motionOnly&&(layoutOnly||startLite))await checkFirstVisit(page,native,capture,startLite);
+ if(!motionOnly&&!routesOnly&&(layoutOnly||startLite))await checkFirstVisit(page,native,capture,startLite);
  if(!drawerOnly&&!dragOnly&&(!layoutOnly||startLite))await checkLiteHome(page,native,{names,searchedInstance,capture,cold:startLite});
  if(drawerOnly){
    const {checkInstanceDrawer}=await import('./check-instance-drawer.mjs');await checkInstanceDrawer(page,artifacts);
  }else if(dragOnly){
    const {checkCardDrag}=await import('./check-card-drag.mjs');await recordInteractions(page,()=>checkCardDrag(page));
  }else if(layoutOnly){
-   await page.getByRole('heading',{name:'启动游戏',exact:true}).waitFor();
-   if(!motionOnly)await checkGuestCatalog(page);
+   await page.getByRole('heading',{name:'启动游戏',exact:true}).waitFor({timeout:40000});
+   if(!motionOnly&&!routesOnly)await checkGuestCatalog(page);
    await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'小游戏'}).click();
    await page.getByRole('link',{name:'积分排行榜'}).click();
    await page.locator('.login-gate').getByRole('heading',{name:'积分排行榜'}).waitFor();
    assert.equal(await page.locator('.points-ranking').count(),0);
    await page.getByRole('button',{name:'登录账号',exact:true}).click();await fixture.login(page);
-   await checkPlayerSurfaces(page,native,capture,fixture.url);
-   await checkMicroInteractions(page,native,capture);
+   if(!routesOnly){
+     await checkPlayerSurfaces(page,native,capture,fixture.url);
+     await checkMicroInteractions(page,native,capture);
+   }
    if(!motionOnly){
      const {verifyDesktopLayout}=await import('./desktop-layout.mjs');
      const {checkInstanceDrawer}=await import('./check-instance-drawer.mjs');
