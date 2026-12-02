@@ -17,6 +17,7 @@ import {createServerConnection} from './server-connection.mjs';
 import {gameSessions} from './game-sessions.mjs';
 import {createErrorReporter} from './error-reporter.mjs';
 import {prepareDirectHelper} from './direct-helper.mjs';
+import {windowsJavaPaths} from './java-windows-paths.mjs';
 import {normalizeCardPlacements,normalizeWidgets} from './card-extras.mjs';
 import {normalizeCardLayouts,normalizeCardStyle} from './card-layout.mjs';
 import {listBlueprintInstances,importBlueprint} from './blueprint-import.mjs';
@@ -755,7 +756,7 @@ export async function createServices({
       throw Error("此实例尚未安装完成，请在下载页面使用同一名称重试");
     const controller = new AbortController();
     task = controller;
-    let fecEdge=null,offlineSession=null;
+    let fecEdge=null,offlineSession=null,unclaimedPaths=null;
     try {
       const cfg = {
         memoryMB: settings.defaultMemoryMB,
@@ -838,17 +839,21 @@ export async function createServices({
         stopDirectHelper=await prepareDirectHelper({resources,dependencies,metadata,command,config:host,signal:controller.signal,log});
       }
       phase({ phase: "正在启动游戏", busy: true });
+      const paths=await windowsJavaPaths(command,settings.gameRoot,{signal:controller.signal,onLog:log});
+      unclaimedPaths=paths;
+      controller.signal.throwIfAborted();
       const gameStarted=Date.now(),gameLogs=[],startedRoot=settings.gameRoot;lastCrash=null;
       log('[内存] 当前 Java 最大堆 '+command.heapMB+' MB · '+command.architecture);
       const performanceEntry=performanceHistory.start({instance:id,root:startedRoot,preparationMs:gameStarted-preparationStarted,memoryMB:command.heapMB,javaVersion:command.javaVersion,architecture:command.architecture}).catch(error=>{log('启动统计未保存：'+error.message);return null;});let spawnFailed=false;
       const capture=line=>{if(direct?.mode==='host'){const ready=line.match(/\[HXZ-DIRECT\] READY (\d+)/);if(ready)lobby.markReady(ready[1]);if(line.includes('[HXZ-DIRECT] WAITING'))lobby.markWaiting();const helperError=line.match(/\[HXZ-DIRECT\] ERROR (.+)/);if(helperError)lobby.markError(helperError[1].split(']]>')[0].replace(/<\/?log4j:[^>]*>/g,'').trim());}gameLogs.push(redactDiagnostic(line,[...secrets]));if(gameLogs.length>5000)gameLogs.splice(0,gameLogs.length-5000);return false;};
       log("[启动] 实例: "+id+" · 目录: "+command.cwd+" · Java: "+command.command+" · 内存: "+cfg.memoryMB+" MB");
-      const child = spawnGame(command.command, command.args, {
-        cwd: command.cwd,
+      const child = spawnGame(command.command, paths.args, {
+        cwd: paths.cwd,
         windowsHide: true,
         shell: false
       });
-      const session=sessions.add(child,{instance:id,root:startedRoot,cleanup:async()=>{offlineSession?.close();await fecEdge?.stop();}});
+      const session=sessions.add(child,{instance:id,root:startedRoot,cleanup:async()=>{try{offlineSession?.close();await fecEdge?.stop();}finally{await paths.close();}}});
+      unclaimedPaths=null;
       child.once('spawn',()=>{
         emit({type:'game-window',action:settings.gameWindowAction});
         void withSettings(async()=>{
@@ -916,6 +921,7 @@ export async function createServices({
         cancelled: controller.signal.aborted,
         failure: error.message
       });
+      await unclaimedPaths?.close();
       if(direct){await stopDirectHelper?.();stopDirectHelper=null;await lobby.close('游戏启动未完成，联机已关闭');}
       // The edge is intentionally best-effort. It is stopped when launch
       // preparation fails before a child process exists.
