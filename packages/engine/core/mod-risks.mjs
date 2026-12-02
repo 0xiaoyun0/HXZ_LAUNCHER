@@ -19,7 +19,7 @@ const cachePath = (data,dir,kind) => data && path.join(data,'cache','mod-risks',
 
 // yauzl asks for two small reads per directory entry. Read ahead once per block
 // so a cold modpack scan reads the ZIP index without seeking for every class.
-class MetadataReader extends yauzl.RandomAccessReader {
+export class MetadataReader extends yauzl.RandomAccessReader {
   constructor(file,size){super();this.file=file;this.size=size;this.start=0;this.page=Buffer.alloc(0);}
   read(buffer,offset,length,position,callback){
     if(!Number.isSafeInteger(position)||position<0||position>this.size){
@@ -138,7 +138,7 @@ async function configured(base,mod){
 
 async function inventory(base,rules,data,loader){
   const dir=path.join(base,'mods');await noLinks(dir);
-  const entries=await fs.readdir(dir,{withFileTypes:true});
+  const entries=await fs.readdir(dir,{withFileTypes:true}).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
   const files=entries.filter(e=>e.isFile()&&/\.jar$/i.test(e.name));
   if(files.length>10000)throw Error('模组数量超过本次检查范围');
   const libraries=rules.map(rule=>rule.library).filter(Boolean);
@@ -168,7 +168,7 @@ async function inventory(base,rules,data,loader){
   return rows;
 }
 
-export async function installedModRisks(settings,id,metadata,{data,rules=modRiskRules,onError}={}){
+export async function installedModRisks(settings,id,metadata,{data,rules=modRiskRules,onError,onInventory}={}){
   const target=instanceTarget(metadata),loader=loaderVersion(metadata,target.loader);
   const relevant=rules.filter(r=>r.platform.minecraft===target.minecraft&&r.platform.loader===target.loader&&r.platform.loaderVersion===loader);
   if(!['neoforge','fabric'].includes(target.loader))return [];
@@ -178,6 +178,7 @@ export async function installedModRisks(settings,id,metadata,{data,rules=modRisk
     await noLinks(instance);
     if(!(await fs.stat(path.join(instance,id+'.json'))).isFile())return [];
     const rows=await inventory(base,relevant,data,target.loader);
+    onInventory?.(rows);
     const overrides=await dependencyOverrides(base,target.loader);
     if(rows.some(row=>row.uncertain)||!overrides)onError?.(Error('部分模组清单或加载器设置未能完整核对'));
     const results=declaredModRisks(rows,{...target,loaderVersion:loader},overrides);
@@ -221,6 +222,23 @@ export async function confirmModRisks(data,instance,risks,ask,{incomplete=false}
 }
 
 // Compare the same declarations the preflight uses before making a staged JAR visible to Minecraft.
+export async function assessModChange({base,target,data,remove,additions=[]}){
+  if(!['fabric','neoforge'].includes(target.loader))return {risks:[],partial:true};
+  const rules=modRiskRules.filter(r=>r.platform.minecraft===target.minecraft&&r.platform.loader===target.loader&&r.platform.loaderVersion===target.loaderVersion);
+  const rows=await inventory(base,rules,data,target.loader),overrides=await dependencyOverrides(base,target.loader);
+  const before=declaredModRisks(rows,target,overrides);
+  const excluded=new Set((Array.isArray(remove)?remove:remove?[remove]:[]).map(name=>'mods/'+name));
+  const next=rows.filter(r=>!excluded.has(r.file));
+  for(const {file,name} of additions){
+    const record=await readInstalledModJar(file,target.loader);
+    if(!record.mods.length||record.uncertain)throw Error('不能核实 '+name+' 的客户端加载器声明，请在实例管理中核对');
+    next.push({...record,file:'mods/'+name});
+  }
+  const known=new Set(before.map(r=>r.fingerprint));
+  return {risks:declaredModRisks(next,target,overrides).filter(r=>!known.has(r.fingerprint)),
+    partial:!overrides||next.some(row=>row.uncertain||row.mods.some(mod=>mod.id==='connector'))};
+}
+
 export async function validateModAddition({base,target,risk,staged,filename,data}) {
   const addition=await readInstalledModJar(staged,target.loader);
   const provides=addition.mods.filter(mod=>mod.id===risk.dependencyId || mod.aliases.includes(risk.dependencyId));
