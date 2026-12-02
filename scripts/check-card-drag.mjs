@@ -10,9 +10,15 @@ export async function checkCardDrag(page){
     const tick=()=>{for(const animation of document.getAnimations())if(animation.id.startsWith('card-settle-'))samples.add(animation.id);frame=requestAnimationFrame(tick);};
     tick();window.dragMotionSample=()=>[...samples];window.stopDragMotionSample=()=>cancelAnimationFrame(frame);
   });
-  const box=await handle.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  async function grip(button){
+    await button.hover();
+    const box=await button.boundingBox();
+    await page.mouse.down();
+    return {x:box.x+box.width/2,y:box.y+box.height/2};
+  }
   if(process.env.HXZ3_CAPTURE_MOTION)await page.waitForTimeout(380);
-  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+12,y+8);
+  let {x,y}=await grip(handle);
+  await page.mouse.move(x+12,y+8,{steps:3});
   await page.locator('.card-drag-preview').waitFor();
   await page.evaluate(()=>{
     const grid=document.querySelector('[data-card-grid][data-dragging]'),read=grid.getBoundingClientRect;
@@ -33,7 +39,8 @@ export async function checkCardDrag(page){
   await page.waitForFunction(()=>!document.getAnimations().some(a=>a.id==='card-settle-return'));
 
   // Change tracks, then release between grid lines so the actual card has a visible snap distance.
-  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+227,y+82,{steps:22});
+  ({x,y}=await grip(handle));
+  await page.mouse.move(x+227,y+82,{steps:22});
   if(process.env.HXZ3_CAPTURE_MOTION)await page.waitForTimeout(280);
   const preview=page.locator('.card-drag-preview');
   assert.ok(await preview.evaluate(el=>getComputedStyle(el).transitionProperty.includes('transform')));
@@ -44,9 +51,8 @@ export async function checkCardDrag(page){
   const undo=page.getByRole('button',{name:'撤销',exact:true});await undo.click();
   await page.waitForFunction(async initial=>JSON.stringify((await window.launcher.invoke('state',{localOnly:true})).value.settings.cardLayouts)===JSON.stringify(initial),original);
   const size=page.getByRole('button',{name:'调整大小我的角色',exact:true});
-  await size.scrollIntoViewIfNeeded();
-  const corner=await size.boundingBox(),sx=corner.x+corner.width*.5,sy=corner.y+corner.height*.5;
-  await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx+98,sy+76,{steps:24});
+  const {x:sx,y:sy}=await grip(size);
+  await page.mouse.move(sx+98,sy+76,{steps:24});
   await preview.waitFor();await page.mouse.up();
   await page.locator('[data-card-id=roles][data-fixed][data-landed]').waitFor();
   if(process.env.HXZ3_CAPTURE_MOTION)await page.waitForTimeout(340);
